@@ -1,0 +1,105 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Mvc.Testing;
+
+namespace Kitchen.Api.Tests;
+
+/// <summary>Runs the real API against the PostgreSQL in ConnectionStrings__Kitchen.</summary>
+public class ApiTests(WebApplicationFactory<Program> factory) : IClassFixture<WebApplicationFactory<Program>>
+{
+    private static readonly CancellationToken Stop = TestContext.Current.CancellationToken;
+    private readonly HttpClient api = factory.CreateClient();
+
+    private static JsonNode Sample(string file) =>
+        JsonNode.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "samples", file)))!;
+
+    private async Task<JsonNode> Post(string url, JsonNode body)
+    {
+        var response = await api.PostAsJsonAsync(url, body, Stop);
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var saved = (await response.Content.ReadFromJsonAsync<JsonNode>(Stop))!;
+        Assert.True(JsonNode.DeepEquals(saved, await api.GetFromJsonAsync<JsonNode>(response.Headers.Location, Stop)));
+        return saved;
+    }
+
+    [Fact]
+    public async Task Sample_room_and_options_survive_a_round_trip()
+    {
+        var room = await Post("/api/rooms", Sample("room.json"));
+        Assert.True(JsonNode.DeepEquals(Sample("room.json"), room["room"]));
+
+        foreach (var option in Sample("options.json").AsArray())
+        {
+            var saved = await Post($"/api/rooms/{room["id"]}/options", option!);
+            Assert.True(JsonNode.DeepEquals(option, saved["option"]));
+        }
+
+        var options = await api.GetFromJsonAsync<JsonArray>($"/api/rooms/{room["id"]}/options", Stop);
+        Assert.Equal(2, options!.Count);
+    }
+
+    [Fact]
+    public async Task Changing_a_copy_leaves_the_original_alone()
+    {
+        var room = await Post("/api/rooms", Sample("room.json"));
+        var original = await Post($"/api/rooms/{room["id"]}/options", Sample("options.json")[0]!);
+        var copy = await Post($"/api/options/{original["id"]}/copy", new JsonObject { ["name"] = "Variation" });
+        Assert.Equal("Variation", (string)copy["option"]!["name"]!);
+        Assert.True(JsonNode.DeepEquals(original["option"]!["placements"], copy["option"]!["placements"]));
+
+        var changed = copy["option"]!.DeepClone();
+        changed["placements"] = new JsonArray();
+        (await api.PutAsJsonAsync($"/api/options/{copy["id"]}", changed, Stop)).EnsureSuccessStatusCode();
+
+        var after = await api.GetFromJsonAsync<JsonNode>($"/api/options/{original["id"]}", Stop);
+        Assert.True(JsonNode.DeepEquals(original, after));
+    }
+
+    [Fact]
+    public async Task Rooms_can_be_corrected_and_deleting_one_removes_its_options()
+    {
+        var room = await Post("/api/rooms", Sample("room.json"));
+        var option = await Post($"/api/rooms/{room["id"]}/options", Sample("options.json")[0]!);
+
+        var corrected = Sample("room.json");
+        corrected["ceilingHeight"] = 2385;
+        (await api.PutAsJsonAsync($"/api/rooms/{room["id"]}", corrected, Stop)).EnsureSuccessStatusCode();
+        var after = await api.GetFromJsonAsync<JsonNode>($"/api/rooms/{room["id"]}", Stop);
+        Assert.Equal(2385, (int)after!["room"]!["ceilingHeight"]!);
+
+        Assert.Equal(HttpStatusCode.NoContent, (await api.DeleteAsync($"/api/rooms/{room["id"]}", Stop)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await api.GetAsync($"/api/rooms/{room["id"]}", Stop)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await api.GetAsync($"/api/options/{option["id"]}", Stop)).StatusCode);
+    }
+
+    [Theory]
+    [InlineData("\"ceilingHeight\": 2400", "\"ceilingHeight\": 0", "ceilingHeight")]
+    [InlineData("\"ceilingHeight\": 2400", "\"ceilingHeight\": 2.4", "ceilingHeight")]
+    [InlineData("\"ceilingHeight\": 2400", "\"cielingHeight\": 2400", "cielingHeight")]
+    [InlineData("\"kind\": \"window\"", "\"kind\": \"hatch\"", "kind")]
+    [InlineData("\"services\": [", "\"services\": [ null,", "services")]
+    public async Task Bad_rooms_are_refused_naming_the_field(string good, string bad, string field)
+    {
+        var json = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "samples", "room.json"), Stop);
+        Assert.Contains(good, json);
+        var response = await api.PostAsync("/api/rooms",
+            new StringContent(json.Replace(good, bad), Encoding.UTF8, "application/json"), Stop);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains(field, await response.Content.ReadAsStringAsync(Stop));
+    }
+
+    [Fact]
+    public async Task An_option_needs_an_existing_room()
+    {
+        var response = await api.PostAsJsonAsync($"/api/rooms/{Guid.NewGuid()}/options", Sample("options.json")[0], Stop);
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("/health")]
+    [InlineData("/openapi/v1.json")]
+    public async Task Supporting_endpoints_respond(string url) =>
+        (await api.GetAsync(url, Stop)).EnsureSuccessStatusCode();
+}

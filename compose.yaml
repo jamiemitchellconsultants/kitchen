@@ -1,0 +1,33 @@
+services:
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: kitchen
+      POSTGRES_DB: kitchen
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Copy .env.example to .env and set a password}
+    volumes:
+      - kitchen-data:/var/lib/postgresql
+    healthcheck:
+      # Over TCP, because the image's first-run setup server only listens on a socket.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "kitchen", "-d", "kitchen"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  api:
+    build:
+      context: .
+      dockerfile: src/Kitchen.Api/Dockerfile
+    environment:
+      ConnectionStrings__Kitchen: Host=db;Username=kitchen;Database=kitchen;Password=${POSTGRES_PASSWORD}
+    ports:
+      # This machine only: the API has no sign-in.
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  kitchen-data:

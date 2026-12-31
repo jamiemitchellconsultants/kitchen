@@ -1,0 +1,29 @@
+bin/
+obj/
+.vs/
+.idea/
+*.user
+.DS_Store
+node_modules/
+TestResults/
+
+# Secrets and local settings
+.env
+.env.*
+!.env.example
+*.pem
+*.p8
+*.p12
+*.key
+*.mobileprovision
+
+# Home scans, photos and exports. This repository is public.
+/private/
+/scans/
+*.usdz
+*.usda
+*.usdc
+*.heic
+*.jpg
+*.jpeg
+*.dump
