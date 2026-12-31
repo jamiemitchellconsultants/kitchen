@@ -78,7 +78,7 @@ struct ReviewView: View {
     @ViewBuilder
     private func openingSection(_ i: Int) -> some View {
         if let opening = store.draft?.room.openings[safe: i] {
-            let binding = opening(at: i, fallback: opening)
+            let binding = openingBinding(at: i, fallback: opening)
             Section("\(opening.kind.rawValue.capitalized) on wall \(opening.wall)") {
                 Picker("Type", selection: binding.kind) {
                     ForEach(OpeningKind.allCases, id: \.self) { Text($0.rawValue.capitalized) }
@@ -148,7 +148,7 @@ struct ReviewView: View {
     }
 
     /// Safe to read after the opening has been deleted, which SwiftUI can do while a row animates away.
-    private func opening(at i: Int, fallback: Opening) -> Binding<Opening> {
+    private func openingBinding(at i: Int, fallback: Opening) -> Binding<Opening> {
         Binding {
             store.draft?.room.openings[safe: i] ?? fallback
         } set: { new in
