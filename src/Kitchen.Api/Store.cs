@@ -1,0 +1,101 @@
+using System.Text.Json;
+using Npgsql;
+using NpgsqlTypes;
+
+namespace Kitchen.Api;
+
+/// <summary>Keeps rooms and options as JSON documents, in the same shape the API uses.</summary>
+public sealed class Store(NpgsqlDataSource db, JsonSerializerOptions json)
+{
+    public async Task CreateTables()
+    {
+        await using var command = db.CreateCommand("""
+            create table if not exists rooms (
+                id uuid primary key,
+                updated_at timestamptz not null default now(),
+                document jsonb not null);
+            create table if not exists options (
+                id uuid primary key,
+                room_id uuid not null references rooms(id) on delete cascade,
+                updated_at timestamptz not null default now(),
+                document jsonb not null);
+            create index if not exists options_room_id on options(room_id);
+            """);
+        await command.ExecuteNonQueryAsync();
+    }
+
+    public async Task Ping()
+    {
+        await using var command = db.CreateCommand("select 1");
+        await command.ExecuteScalarAsync();
+    }
+
+    public Task<List<StoredRoom>> Rooms() =>
+        Query("select id, updated_at, document from rooms order by updated_at desc, id", ReadRoom);
+
+    public Task<StoredRoom?> Room(Guid id) =>
+        One("select id, updated_at, document from rooms where id = $1", ReadRoom, Id(id));
+
+    public async Task<StoredRoom> AddRoom(Room room) =>
+        (await One("insert into rooms (id, document) values ($1, $2) returning id, updated_at, document",
+            ReadRoom, Id(Guid.CreateVersion7()), Document(room)))!;
+
+    public Task<StoredRoom?> ReplaceRoom(Guid id, Room room) =>
+        One("update rooms set document = $2, updated_at = now() where id = $1 returning id, updated_at, document",
+            ReadRoom, Id(id), Document(room));
+
+    public Task<bool> DeleteRoom(Guid id) => Delete("delete from rooms where id = $1", id);
+
+    public Task<List<StoredOption>> Options(Guid roomId) =>
+        Query("select id, room_id, updated_at, document from options where room_id = $1 order by id",
+            ReadOption, Id(roomId));
+
+    public Task<StoredOption?> Option(Guid id) =>
+        One("select id, room_id, updated_at, document from options where id = $1", ReadOption, Id(id));
+
+    /// <summary>Returns null when the room does not exist.</summary>
+    public Task<StoredOption?> AddOption(Guid roomId, DesignOption option) =>
+        One("""
+            insert into options (id, room_id, document) select $1, id, $3 from rooms where id = $2
+            returning id, room_id, updated_at, document
+            """, ReadOption, Id(Guid.CreateVersion7()), Id(roomId), Document(option));
+
+    public Task<StoredOption?> ReplaceOption(Guid id, DesignOption option) =>
+        One("""
+            update options set document = $2, updated_at = now() where id = $1
+            returning id, room_id, updated_at, document
+            """, ReadOption, Id(id), Document(option));
+
+    public Task<bool> DeleteOption(Guid id) => Delete("delete from options where id = $1", id);
+
+    private async Task<List<T>> Query<T>(string sql, Func<NpgsqlDataReader, T> read, params NpgsqlParameter[] parameters)
+    {
+        await using var command = db.CreateCommand(sql);
+        command.Parameters.AddRange(parameters);
+        await using var reader = await command.ExecuteReaderAsync();
+        var rows = new List<T>();
+        while (await reader.ReadAsync()) rows.Add(read(reader));
+        return rows;
+    }
+
+    private async Task<T?> One<T>(string sql, Func<NpgsqlDataReader, T> read, params NpgsqlParameter[] parameters)
+        where T : class => (await Query(sql, read, parameters)).SingleOrDefault();
+
+    private async Task<bool> Delete(string sql, Guid id)
+    {
+        await using var command = db.CreateCommand(sql);
+        command.Parameters.Add(Id(id));
+        return await command.ExecuteNonQueryAsync() > 0;
+    }
+
+    private static NpgsqlParameter Id(Guid id) => new() { Value = id };
+
+    private NpgsqlParameter Document<T>(T value) =>
+        new() { Value = JsonSerializer.Serialize(value, json), NpgsqlDbType = NpgsqlDbType.Jsonb };
+
+    private StoredRoom ReadRoom(NpgsqlDataReader r) =>
+        new(r.GetGuid(0), r.GetDateTime(1), JsonSerializer.Deserialize<Room>(r.GetString(2), json)!);
+
+    private StoredOption ReadOption(NpgsqlDataReader r) =>
+        new(r.GetGuid(0), r.GetGuid(1), r.GetDateTime(2), JsonSerializer.Deserialize<DesignOption>(r.GetString(3), json)!);
+}
