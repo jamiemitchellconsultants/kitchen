@@ -5,7 +5,7 @@ Scan a kitchen, then generate and compare design options for it.
 | Step | What it adds | Status |
 | --- | --- | --- |
 | 1. Foundations | Room format, API and database in Docker | Built |
-| 2. Scanner | iPhone app that scans the room and sends it to the API | Planned |
+| 2. Scanner | iPhone app that scans the room and sends it to the API | Built, not yet tried on a real room |
 | 3. Planner | Browser app to lay out units and see each option in 3D | Planned |
 | 4. Product finder | Real products, with sizes and prices, in place of generic units | Planned |
 
@@ -39,6 +39,40 @@ original. [docs/room-format.md](docs/room-format.md) defines both.
 | `GET`, `PUT`, `DELETE /api/options/{id}` | Read, change or delete an option |
 | `POST /api/options/{id}/copy` | Copy an option under a new name |
 
+## Scan your kitchen
+
+You need a Mac with Xcode 16 or later, and an iPhone Pro with LiDAR running iOS 17 or later.
+
+**1. Let the phone reach the API.** The API has no sign-in, so while this is on, anyone on your network
+can read and change your rooms. Only do it on your own Wi-Fi.
+
+```bash
+echo "KITCHEN_BIND=0.0.0.0" >> .env
+echo "KITCHEN_HOST=$(scutil --get LocalHostName).local" >> .env
+docker compose up --build --detach
+echo "Enter this in the app: http://$(scutil --get LocalHostName).local:8080"
+```
+
+To turn it off again, delete those two lines from `.env` and run `docker compose up --detach`.
+
+**2. Install the app.** Find your team ID under Membership at <https://developer.apple.com/account>, then:
+
+```bash
+echo "DEVELOPMENT_TEAM = YOUR_TEAM_ID" > ios/Local.xcconfig   # git ignores this file
+open ios/KitchenScanner.xcodeproj
+```
+
+Connect the iPhone, choose it at the top of the Xcode window, and press Run. The phone may ask you to
+turn on Developer Mode first.
+
+**3. Scan, check and send.** Walk slowly round the room, then tap Done. Compare the measurements with a
+tape measure and correct any that are off. Enter the address from step 1 and send. If the scan comes
+out wrong, use **Share the raw scan** to keep the original, so that the conversion can be fixed without
+scanning again.
+
+The app joins the scanned walls into one closed outline. It turns curved walls into straight ones, and
+it can go wrong if the scan strays into another room, so stay inside the kitchen.
+
 ## Test it
 
 You need the .NET 10 SDK and a PostgreSQL to test against. The tests add rooms, so use a throwaway one:
@@ -50,6 +84,8 @@ ConnectionStrings__Kitchen="Host=localhost;Port=5433;Username=kitchen;Database=k
   dotnet test --solution Kitchen.slnx
 docker stop kitchen-test-db
 ```
+
+The scan conversion has its own tests: `swift test --package-path ios/RoomConversion`.
 
 ## This repository is public
 

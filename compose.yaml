@@ -21,9 +21,11 @@ services:
       dockerfile: src/Kitchen.Api/Dockerfile
     environment:
       ConnectionStrings__Kitchen: Host=db;Username=kitchen;Database=kitchen;Password=${POSTGRES_PASSWORD}
+      AllowedHosts: localhost;127.0.0.1;${KITCHEN_HOST:-}
     ports:
-      # This machine only: the API has no sign-in.
-      - "127.0.0.1:8080:8080"
+      # This machine only by default, because the API has no sign-in. The README says how to let your
+      # phone in.
+      - "${KITCHEN_BIND:-127.0.0.1}:8080:8080"
     depends_on:
       db:
         condition: service_healthy

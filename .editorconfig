@@ -10,3 +10,6 @@ indent_size = 4
 
 [*.{json,yml,yaml,csproj,props,slnx,md}]
 indent_size = 2
+
+[*.{pbxproj,plist}]
+indent_style = tab

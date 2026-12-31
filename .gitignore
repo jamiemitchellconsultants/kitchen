@@ -7,6 +7,12 @@ obj/
 node_modules/
 TestResults/
 
+# Xcode
+.build/
+DerivedData/
+xcuserdata/
+Local.xcconfig
+
 # Secrets and local settings
 .env
 .env.*
@@ -21,6 +27,8 @@ TestResults/
 /private/
 /scans/
 *.usdz
+*.scan.json
+*.room.json
 *.usda
 *.usdc
 *.heic

@@ -60,3 +60,14 @@ jobs:
       - run: ./scripts/load-sample.sh
       - if: failure()
         run: docker compose logs
+
+  ios:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: swift test --package-path ios/RoomConversion
+      - name: Compile the app for a real iPhone, unsigned
+        run: >
+          xcodebuild build -project ios/KitchenScanner.xcodeproj -scheme KitchenScanner
+          -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO
