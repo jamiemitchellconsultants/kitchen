@@ -9,6 +9,8 @@ run and test it, and `docs/room-format.md` for the data format and its coordinat
 - It runs for one person, on a Mac with Docker. Don't add cloud infrastructure or sign-in without being asked.
 - Lengths are whole millimetres everywhere. Convert at the edges, such as RoomPlan's metres.
 - Changes reach `main` through a pull request with passing CI.
+- Keep GitHub Actions short. The iPhone app is not built there, so when `ios/` changes, run
+  `./scripts/check-ios.sh` on a Mac before merging and say in the pull request that it passed.
 - If the room format changes, update `Model.cs`, `docs/room-format.md`, `samples/` and
   `ios/RoomConversion/Sources/RoomConversion/Room.swift` together.
 - In `ios/`, code that doesn't need RoomPlan belongs in the `RoomConversion` package, where it can be tested without a phone.

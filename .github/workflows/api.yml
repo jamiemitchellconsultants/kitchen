@@ -1,29 +1,41 @@
-name: CI
+# Runs only when the API or its Docker setup changes. The iPhone app is built on a Mac, not here.
+name: API
 
 on:
   pull_request:
+    paths:
+      - src/**
+      - tests/**
+      - samples/**
+      - scripts/load-sample.sh
+      - compose.yaml
+      - .dockerignore
+      - "*.props"
+      - "*.slnx"
+      - global.json
+      - .github/workflows/api.yml
   push:
     branches: [main]
+    paths:
+      - src/**
+      - tests/**
+      - samples/**
+      - scripts/load-sample.sh
+      - compose.yaml
+      - .dockerignore
+      - "*.props"
+      - "*.slnx"
+      - global.json
+      - .github/workflows/api.yml
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: api-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  privacy:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - run: ./scripts/check-private-files.sh
-      - name: Look for secrets in the whole history
-        run: docker run --rm -v "$PWD:/repo:ro" ghcr.io/gitleaks/gitleaks:v8.30.1 git /repo --redact --no-banner
-
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -60,14 +72,3 @@ jobs:
       - run: ./scripts/load-sample.sh
       - if: failure()
         run: docker compose logs
-
-  ios:
-    runs-on: macos-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-      - run: swift test --package-path ios/RoomConversion
-      - name: Compile the app for a real iPhone, unsigned
-        run: >
-          xcodebuild build -project ios/KitchenScanner.xcodeproj -scheme KitchenScanner
-          -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO

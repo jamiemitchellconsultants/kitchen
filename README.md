@@ -85,7 +85,8 @@ ConnectionStrings__Kitchen="Host=localhost;Port=5433;Username=kitchen;Database=k
 docker stop kitchen-test-db
 ```
 
-The scan conversion has its own tests: `swift test --package-path ios/RoomConversion`.
+GitHub Actions doesn't build the iPhone app. On a Mac, `./scripts/check-ios.sh` tests the scan
+conversion and compiles the app.
 
 ## This repository is public
 
