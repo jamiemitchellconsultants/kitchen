@@ -325,6 +325,23 @@ describe('splashback', () => {
     expect(panels(plain, unit({ kind: 'worktop', model: 'worktop', elevation: 870, height: 40 }))).toEqual([])
   })
 
+  const shelf = unit({ kind: 'worktop', model: 'worktop', width: 2000, x: 1000, elevation: 870, height: 40 })
+  const above = unit({ kind: 'wall', width: 800, depth: 350, height: 900, x: 400, y: 175, elevation: 1295 })
+
+  it('goes from a worktop with no units up to the cabinets over it, all the way along', () => {
+    expect(panels(plain, shelf, above)).toEqual([[0, 0, 2000, 910, 1295]])
+  })
+
+  it('goes on from there into a corner where the worktop turns', () => {
+    const turned = unit({ kind: 'worktop', model: 'worktop', width: 2000, x: 3900, y: 1000, rotation: 90, elevation: 870, height: 40 })
+    expect(panels(plain, { ...shelf, x: 2600 }, turned, { ...above, x: 2200 })).toEqual([[0, 1600, 4200, 910, 1295]])
+  })
+
+  it('ignores cabinets that are not over the worktop, and a boiler that is', () => {
+    expect(panels(plain, shelf, { ...above, x: 3000 })).toEqual([])
+    expect(panels(plain, shelf, { ...above, kind: 'appliance', model: 'boilerOnView' })).toEqual([])
+  })
+
   it('stops at the sill under a window, and carries on beside it', () => {
     const window = { kind: 'window' as const, wall: 0, offset: 1000, width: 500, height: 1000, sill: 1000 }
     expect(panels({ ...room, openings: [window] }, unit({ width: 1000 }))).toEqual([[0, 500, 1000, 910, 1310], [0, 1000, 1500, 910, 975]])
