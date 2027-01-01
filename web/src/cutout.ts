@@ -100,6 +100,25 @@ function around(c: Circle, s: Range, d: Range): [number, number][][] {
   return shapes
 }
 
+/** A worktop's rounded front corners: the square each one takes up, and the quarter circle that is left of it. */
+export function roundedFront(p: Placement): { square: Hole; shape: [number, number][] }[] {
+  if (modelOf(p) !== 'worktop') return []
+  const { left, right } = p.frontCorners ?? {}
+  const most = Math.min(p.depth, left && right ? p.width / 2 : p.width)
+  return [{ radius: left, end: p.width, way: -1 }, { radius: right, end: 0, way: 1 }].flatMap(({ radius, end, way }) => {
+    if (!radius) return []
+    const r = Math.min(radius, most), middle = [end + way * r, p.depth - r]
+    const arc = Array.from({ length: 33 }, (_, i): [number, number] => {
+      const a = (Math.PI * i) / 64
+      return [middle[0] - way * r * Math.cos(a), middle[1] + r * Math.sin(a)]
+    })
+    return [{
+      square: { s: [Math.min(end, middle[0]), Math.max(end, middle[0])] as Range, d: [p.depth - r, p.depth] as Range },
+      shape: [[middle[0], middle[1]] as [number, number], ...arc],
+    }]
+  })
+}
+
 /** The area of what is left, in square millimetres. */
 export function areaOf({ rects, shapes }: Left): number {
   const shape = (points: [number, number][]) => Math.abs(points.reduce((sum, [s, d], i) => {

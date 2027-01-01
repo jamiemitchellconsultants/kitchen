@@ -90,6 +90,21 @@ public class ApiTests(WebApplicationFactory<Program> factory) : IClassFixture<We
         Assert.Contains(field, await response.Content.ReadAsStringAsync(Stop));
     }
 
+    [Theory]
+    [InlineData("left", HttpStatusCode.Created)]
+    [InlineData("right", HttpStatusCode.Created)]
+    [InlineData("top", HttpStatusCode.BadRequest)]
+    public async Task A_room_can_say_which_side_its_door_is_hinged(string hinge, HttpStatusCode expected)
+    {
+        var room = Sample("room.json");
+        room["openings"]![1]!["hinge"] = hinge;
+        var response = await api.PostAsJsonAsync("/api/rooms", room, Stop);
+        Assert.Equal(expected, response.StatusCode);
+        if (expected != HttpStatusCode.Created) return;
+        var saved = await response.Content.ReadFromJsonAsync<JsonNode>(Stop);
+        Assert.True(JsonNode.DeepEquals(room, saved!["room"]));
+    }
+
     [Fact]
     public async Task Options_saved_before_models_and_finishes_existed_still_work()
     {
@@ -135,6 +150,19 @@ public class ApiTests(WebApplicationFactory<Program> factory) : IClassFixture<We
         Assert.Equal(expected, response.StatusCode);
         var body = await response.Content.ReadAsStringAsync(Stop);
         Assert.Contains("rounding", body);
+    }
+
+    [Theory]
+    [InlineData(100, HttpStatusCode.Created)]
+    [InlineData(0, HttpStatusCode.BadRequest)]
+    public async Task A_worktop_can_have_rounded_front_corners(int radius, HttpStatusCode expected)
+    {
+        var option = Sample("options.json")[0]!;
+        option["placements"]![0]!["frontCorners"] = new JsonObject { ["left"] = radius };
+        var room = await Post("/api/rooms", Sample("room.json"));
+        var response = await api.PostAsJsonAsync($"/api/rooms/{room["id"]}/options", option, Stop);
+        Assert.Equal(expected, response.StatusCode);
+        Assert.Contains("frontCorners", await response.Content.ReadAsStringAsync(Stop));
     }
 
     [Fact]

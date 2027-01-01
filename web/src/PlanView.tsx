@@ -1,5 +1,5 @@
 import { useRef, type KeyboardEvent, type PointerEvent } from 'react'
-import { roundedCorners } from './cutout'
+import { roundedCorners, roundedFront } from './cutout'
 import { clearZone, fromWall, unitsAt, wallsOf, type Point } from './geometry'
 import { isInset, modelOf, type Placement, type Room } from './model'
 import { snap } from './snap'
@@ -18,6 +18,15 @@ type Props = {
 }
 
 const path = (points: Point[]) => points.map(p => `${p.x},${-p.y}`).join(' ')
+
+/** A worktop with rounded front corners. Its front is at the top, and its left end as you face it is on the right. */
+function outline(p: Placement) {
+  const [w, d] = [p.width / 2, p.depth / 2]
+  const corner = (at: number) => roundedFront(p).find(c => c.square.s.includes(at))?.square
+  const size = (at: number) => { const c = corner(at); return c ? c.s[1] - c.s[0] : 0 }
+  const [left, right] = [size(p.width), size(0)]
+  return `M${-w} ${d}V${-d + right}A${right} ${right} 0 0 1 ${-w + right} ${-d}H${w - left}A${left} ${left} 0 0 1 ${w} ${-d + left}V${d}Z`
+}
 
 /** The room from above, in millimetres with Y up the page. Drag units to move them. */
 export function PlanView({ room, placements, selected, problems, hideWallUnits, locked, onSelect, onMove }: Props) {
@@ -118,8 +127,8 @@ export function PlanView({ room, placements, selected, problems, hideWallUnits, 
           <g key={i} className={classes.join(' ')} transform={`translate(${p.x} ${-p.y}) rotate(${-p.rotation})`} onPointerDown={e => start(e, i)}>
             <title>{p.label}</title>
             {modelOf(p) === 'cutOut' ? <circle r={Math.min(p.width, p.depth) / 2} /> : <>
-            <rect x={-p.width / 2} y={-p.depth / 2} width={p.width} height={p.depth} />
-            <line className="front" x1={-p.width / 2 + 20} x2={p.width / 2 - 20} y1={-p.depth / 2 + 25} y2={-p.depth / 2 + 25} />
+            {roundedFront(p).length ? <path d={outline(p)} /> : <rect x={-p.width / 2} y={-p.depth / 2} width={p.width} height={p.depth} />}
+            <line className="front" x1={-p.width / 2 + Math.max(20, p.frontCorners?.right ?? 0)} x2={p.width / 2 - Math.max(20, p.frontCorners?.left ?? 0)} y1={-p.depth / 2 + 25} y2={-p.depth / 2 + 25} />
             <text transform={`rotate(${p.rotation > 90 && p.rotation <= 270 ? 180 : 0})`} y={p.elevation >= 1000 ? 95 : 25}>
               {p.label.length * 48 > p.width ? p.label.slice(0, Math.max(3, Math.floor(p.width / 52))) + '…' : p.label}
             </text>

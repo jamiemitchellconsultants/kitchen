@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import { hingeOf, modelOf, WORKTOP_THICKNESS, type Placement } from '../model'
-import { aroundCircles, cut, type Circle } from '../cutout'
+import { aroundCircles, cut, roundedFront, type Circle } from '../cutout'
 import { bowlOf, drainerOf, type Hole } from '../sink'
 import { REPEAT, type Materials } from './materials'
 
@@ -161,9 +161,11 @@ export function buildUnit(p: Placement, m: Materials, holes: Hole[], circles: Ci
   const look = m.unit(p)
   const top = (from: number, thickness: number, overhang: number) => {
     const without = (piece: Hole, cuts: Hole[]) => cuts.reduce((left, c) => left.flatMap(l => cut(l, c)), [piece])
+    const corners = roundedFront(p), up: Range = [from, from + thickness]
+    for (const { shape } of corners) worldTexture(b.slab(shape, up, m.worktop), p, REPEAT.wood)
     const edge: Hole[] = overhang ? without({ s: all, d: [d, d + overhang] }, neighbours) : []
-    for (const piece of [{ s: all, d: [0, d] as Range }, ...edge].flatMap(piece => without(piece, [...holes, ...carved]))) {
-      const { rects, shapes } = aroundCircles(piece, circles), up: Range = [from, from + thickness]
+    for (const piece of [{ s: all, d: [0, d] as Range }, ...edge].flatMap(piece => without(piece, [...holes, ...carved, ...corners.map(c => c.square)]))) {
+      const { rects, shapes } = aroundCircles(piece, circles)
       for (const mesh of [...rects.map(r => b.box(r.s, r.d, up, m.worktop)), ...shapes.map(s => b.slab(s, up, m.worktop))])
         if (mesh) worldTexture(mesh, p, REPEAT.wood)
     }

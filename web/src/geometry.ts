@@ -97,6 +97,12 @@ function inside(polygon: Point[], p: Point): boolean {
 export function clearZone(wall: Wall, opening: Opening): Point[] {
   const depth = opening.kind === 'door' ? opening.width : 600
   const [a, b] = [opening.offset, opening.offset + opening.width]
+  if (opening.kind === 'door' && opening.hinge) {
+    // Seen from inside, a wall runs from right to left.
+    const [hinge, way] = opening.hinge === 'left' ? [b, -1] : [a, 1]
+    const swing = Array.from({ length: 17 }, (_, i) => (i * Math.PI) / 32)
+    return [fromWall(wall, hinge, 0), ...swing.map(t => fromWall(wall, hinge + way * depth * Math.cos(t), depth * Math.sin(t)))]
+  }
   return [fromWall(wall, a, 0), fromWall(wall, b, 0), fromWall(wall, b, depth), fromWall(wall, a, depth)]
 }
 

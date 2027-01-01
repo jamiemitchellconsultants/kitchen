@@ -3,12 +3,12 @@ import sampleOptions from '../../samples/options.json'
 import sampleRoom from '../../samples/room.json'
 import { catalogue, makePlacement } from './catalogue'
 import { figuresFor, findProblems, priceOf } from './checks'
-import { footprint, outsideBy, overlapDepth, unitsAt, wallsOf } from './geometry'
+import { clearZone, footprint, outsideBy, overlapDepth, unitsAt, wallsOf } from './geometry'
 import { defaultFinishes, frontsOf, hingeOf, type DesignOption, type Placement, type Product, type Room } from './model'
 import { mistAt } from './mist'
 import { guessItem, money, placeProduct, replaceWith } from './products'
 import { snap } from './snap'
-import { areaOf, aroundCircles, circlesIn, roundedCorners, type Circle } from './cutout'
+import { areaOf, aroundCircles, circlesIn, roundedCorners, roundedFront, type Circle } from './cutout'
 import { dropBelow, needsWorktop } from './worktops'
 import { bowlOf, drainerOf } from './sink'
 import { splashbackPanels } from './splashback'
@@ -89,6 +89,33 @@ describe('checks', () => {
     const figures = figuresFor(room, options[0].placements)
     expect(figures.baseStorage).toBe(2000)
     expect(figures.worktop).toBeCloseTo(2.6 * 0.6 - 0.78 * 0.5)
+  })
+})
+
+describe('a door that says which side it is hinged', () => {
+  // Wall 2 runs right to left along the top of the page, so its far end is on the left as you face it.
+  const door = { kind: 'door' as const, wall: 2, offset: 2500, width: 838, height: 1981, sill: 0 }
+  const wall = wallsOf(room)[2], x = (along: number) => wall.start.x - along, y = wall.start.y
+  const has = (hinge: 'left' | 'right' | undefined, px: number, py: number) =>
+    clearZone(wall, { ...door, hinge }).some(p => Math.hypot(p.x - px, p.y - py) < 1)
+
+  it('swings into the room from that side', () => {
+    expect(has('left', x(3338), y - 838)).toBe(true)
+    expect(has('left', x(2500), y - 838)).toBe(false)
+    expect(has('right', x(2500), y - 838)).toBe(true)
+    expect(has('right', x(3338), y - 838)).toBe(false)
+  })
+
+  it('keeps the whole square clear if nobody has said', () => {
+    expect(clearZone(wall, door)).toHaveLength(4)
+  })
+
+  it('leaves room for a unit where it does not swing', () => {
+    const r = { ...room, openings: [{ ...door, hinge: 'left' as const }] }
+    const box = unit({ width: 200, depth: 200, x: x(2610), y: y - 730 })
+    expect(messages(r, box)).toEqual([])
+    expect(messages({ ...room, openings: [door] }, box)).toEqual(['Unit is in the way of the door on wall 2.'])
+    expect(messages(r, { ...box, x: x(3200) })).toEqual(['Unit is in the way of the door on wall 2.'])
   })
 })
 
@@ -379,6 +406,34 @@ describe('round cut-outs', () => {
     const whole = figuresFor(room, [top]), cut = figuresFor(room, [top, { ...hole, x: 2000, y: 600 }])
     expect(whole.worktop - cut.worktop).toBeCloseTo(disc / 2 / 1e6, 3)
     expect(cut.unpriced).toBe(whole.unpriced)
+  })
+})
+
+describe('rounded worktop corners', () => {
+  const top = unit({ kind: 'worktop', model: 'worktop', width: 2000, x: 2000, elevation: 870, height: 40 })
+
+  it('are square unless a worktop says otherwise', () => {
+    expect(roundedFront(top)).toEqual([])
+    expect(roundedFront({ ...unit(), frontCorners: { left: 100 } })).toEqual([])
+  })
+
+  it('go on the side you see them on as you face the worktop', () => {
+    // A unit is measured from its right end as you face it, and out from its back.
+    const [left] = roundedFront({ ...top, frontCorners: { left: 100 } })
+    expect(left.square).toEqual({ s: [1900, 2000], d: [500, 600] })
+    expect(roundedFront({ ...top, frontCorners: { right: 80 } })[0].square).toEqual({ s: [0, 80], d: [520, 600] })
+    for (const [s, d] of left.shape.slice(1)) expect(Math.hypot(s - 1900, d - 500)).toBeCloseTo(100, 6)
+    expect(areaOf({ rects: [], shapes: [left.shape] })).toBeCloseTo((Math.PI / 4) * 100 ** 2, -2)
+  })
+
+  it('are never bigger than the worktop has room for', () => {
+    const [left, right] = roundedFront({ ...top, width: 300, frontCorners: { left: 900, right: 900 } })
+    expect([left.square.s, right.square.s]).toEqual([[150, 300], [0, 150]])
+  })
+
+  it('come off the clear worktop', () => {
+    const lost = figuresFor(room, [top]).worktop - figuresFor(room, [{ ...top, frontCorners: { left: 100 } }]).worktop
+    expect(lost).toBeCloseTo((1 - Math.PI / 4) * 0.01, 4)
   })
 })
 

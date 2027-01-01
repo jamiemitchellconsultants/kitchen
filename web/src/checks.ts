@@ -1,5 +1,5 @@
 import { clearZone, footprint, outsideBy, overlapDepth, shadow, wallsOf } from './geometry'
-import { areaOf, aroundCircles, circlesIn } from './cutout'
+import { areaOf, aroundCircles, circlesIn, roundedFront } from './cutout'
 import { hasWorktop, isHood, isInset, modelOf, type Placement, type Room } from './model'
 
 export type Problem = { message: string; placements: number[] }
@@ -74,7 +74,8 @@ export function figuresFor(room: Room, placements: Placement[]): Figures {
     placements.filter(p => p.kind === kind && ['doors', 'drawers'].includes(modelOf(p))).reduce((sum, p) => sum + p.width, 0)
   const area = (ps: Placement[]) => ps.reduce((sum, p) => sum + (p.width * p.depth) / 1e6, 0)
   const tops = placements.filter(p => hasWorktop(p) || p.kind === 'worktop')
-  const left = tops.reduce((sum, p) => sum + areaOf(aroundCircles({ s: [0, p.width], d: [0, p.depth] }, circlesIn(p, placements))), 0) / 1e6
+  const left = tops.reduce((sum, p) => sum + areaOf(aroundCircles({ s: [0, p.width], d: [0, p.depth] }, circlesIn(p, placements)))
+    - roundedFront(p).reduce((lost, { square, shape }) => lost + areaOf({ rects: [square], shapes: [] }) - areaOf({ rects: [], shapes: [shape] }), 0), 0) / 1e6
   const surface = left - area(placements.filter(p => isInset(p) && modelOf(p) !== 'cutOut'))
   return {
     baseStorage: storage('base'), wallStorage: storage('wall'), tallStorage: storage('tall'),

@@ -74,8 +74,12 @@ export function buildRoom(room: Room, option: DesignOption): Built {
         bar(a, b, high, high + 0.06, -0.02, 0.018, m.white)
         if (o.kind === 'door') {
           bar(a + 0.003, b - 0.003, 0.006, high - 0.003, -0.045, -0.005, m.white)
-          bar(b - 0.16, b - 0.05, 0.995, 1.015, 0.03, 0.045, m.steel)
-          bar(b - 0.07, b - 0.05, 0.995, 1.015, -0.005, 0.035, m.steel)
+          // The handle is on the side away from the hinges, which show because the door opens into the room.
+          const [handle, hinge, way] = o.hinge === 'left' ? [a, b, 1] : [b, a, -1]
+          const across = (from: number, to: number): [number, number] => [Math.min(from, to), Math.max(from, to)]
+          bar(...across(handle + way * 0.05, handle + way * 0.16), 0.995, 1.015, 0.03, 0.045, m.steel)
+          bar(...across(handle + way * 0.05, handle + way * 0.07), 0.995, 1.015, -0.005, 0.035, m.steel)
+          if (o.hinge) for (const up of [0.2, high / 2, high - 0.2]) bar(hinge - 0.006, hinge + 0.006, up - 0.05, up + 0.05, -0.006, 0.022, m.steel)
         }
       }
     }

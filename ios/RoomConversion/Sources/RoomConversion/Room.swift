@@ -20,6 +20,9 @@ public struct Corner: Codable, Equatable, Sendable {
     }
 }
 
+/// The side a door is hinged, seen from inside the room.
+public enum DoorHinge: String, Codable, Sendable { case left, right }
+
 public struct Opening: Codable, Equatable, Sendable {
     public var kind: OpeningKind
     public var wall: Int
@@ -27,14 +30,16 @@ public struct Opening: Codable, Equatable, Sendable {
     public var width: Int
     public var height: Int
     public var sill: Int
+    public var hinge: DoorHinge?
 
-    public init(kind: OpeningKind, wall: Int, offset: Int, width: Int, height: Int, sill: Int) {
+    public init(kind: OpeningKind, wall: Int, offset: Int, width: Int, height: Int, sill: Int, hinge: DoorHinge? = nil) {
         self.kind = kind
         self.wall = wall
         self.offset = offset
         self.width = width
         self.height = height
         self.sill = sill
+        self.hinge = hinge
     }
 }
 

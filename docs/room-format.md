@@ -29,7 +29,9 @@ corner 0 ──── wall 0 ──── corner 1       └─→ X
 | `services` | Where water, waste, gas, electricity, extraction, a boiler or a radiator is |
 
 An opening's `offset` is the distance along its wall from the wall's first corner to the near edge of
-the opening. Its `sill` is the height of its bottom edge, so a door has a sill of 0.
+the opening. Its `sill` is the height of its bottom edge, so a door has a sill of 0. Doors open into the room.
+A door can have a `hinge`, `left` or `right`, which is its side seen from inside the room. Without it, the planner keeps
+clear the whole square that the door could swing through.
 
 ## Design option
 
@@ -46,6 +48,7 @@ An option has a `name`, `notes`, a list of `placements` and, if you like, `finis
 | `model` | Optional. What to draw it as: `doors`, `drawers`, `worktop`, `sink`, `sinkUndermount`, `hob`, `hobInduction`, `hobTwoBurner`, `hobWok`, `hobMixed`, `oven`, `cooker`, `hood`, `hoodBox`, `duct`, `fridgeFreezer`, `fridgeFreezerSteel`, `dishwasher`, `washer`, `boiler`, `boilerOnView`, `table`, `chair` or `cutOut` |
 | `hinge` | Optional, for things with doors. The side they are hinged as you face them: `left`, `right`, or `both` for a pair that opens from the middle. Without it, doors up to 650 wide are hinged on the left and wider ones are a pair. |
 | `rounding` | Optional, for `cutOut`. The radius where the worktop's straight edges turn into the hole. Without it, they meet at a point. |
+| `frontCorners` | Optional, for a `worktop`. The radius of its front corners as you face it: `left`, `right` or both. A corner without one is square. |
 | `product` | Optional. The real product chosen: its `name`, and if known its `price` in pounds and `url`. It is a copy, so changing your list of products doesn't change a design. |
 
 In a rectangular room drawn as above, units backing onto walls 0, 1, 2 and 3 have rotations 0, 90, 180 and 270.
