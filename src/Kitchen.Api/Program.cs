@@ -76,19 +76,27 @@ rooms.MapPost("/{roomId:guid}/options", async (Guid roomId, DesignOption option,
 var options = app.MapGroup("/api/options").WithTags("Options");
 options.MapGet("/{id:guid}", async (Guid id, Store store) => Found(await store.Option(id)));
 options.MapPut("/{id:guid}", async (Guid id, DesignOption option, Store store) =>
-    Invalid(Validation.Check(option)) ?? Found(await store.ReplaceOption(id, option)));
+{
+    if (Invalid(Validation.Check(option)) is { } problem) return problem;
+    return await store.ReplaceOption(id, option) is { } saved ? Results.Ok(saved) : await LockedOrMissing(id, store);
+}).Produces<StoredOption>();
 options.MapDelete("/{id:guid}", async (Guid id, Store store) =>
-    await store.DeleteOption(id) ? Results.NoContent() : Results.NotFound());
+    await store.DeleteOption(id) ? Results.NoContent() : await LockedOrMissing(id, store));
 options.MapPost("/{id:guid}/copy", async (Guid id, CopyRequest request, Store store) =>
 {
     if (await store.Option(id) is not { } original) return Results.NotFound();
-    var copy = original.Option with { Name = request.Name };
+    var copy = original.Option with { Name = request.Name, Locked = null };
     return Invalid(Validation.Check(copy)) ?? Created(await store.AddOption(original.RoomId, copy));
 });
 
 app.Run();
 
 static IResult Found<T>(T? value) where T : class => value is null ? Results.NotFound() : Results.Ok(value);
+
+static async Task<IResult> LockedOrMissing(Guid id, Store store) =>
+    await store.Option(id) is { } option
+        ? Results.Problem($"\"{option.Option.Name}\" is locked. Copy it, or unlock it first.", statusCode: 409)
+        : Results.NotFound();
 
 static IResult Created(StoredOption? saved) =>
     saved is null ? Results.NotFound() : Results.Created($"/api/options/{saved.Id}", saved);

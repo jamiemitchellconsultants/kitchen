@@ -38,8 +38,8 @@ export function NameField({ value, onChange }: { value: string; onChange: (value
   )
 }
 
-export function UnitEditor({ unit, onChange, onCopy, onDelete }: {
-  unit: Placement; onChange: (unit: Placement) => void; onCopy: () => void; onDelete: () => void
+export function UnitEditor({ unit, locked, onChange, onCopy, onDelete }: {
+  unit: Placement; locked: boolean; onChange: (unit: Placement) => void; onCopy: () => void; onDelete: () => void
 }) {
   const number = (key: 'width' | 'depth' | 'height' | 'x' | 'y' | 'elevation', label: string, min: number) => (
     <NumberField label={label} value={unit[key]} min={min} onChange={n => onChange({ ...unit, [key]: Math.round(n) })} />
@@ -47,20 +47,22 @@ export function UnitEditor({ unit, onChange, onCopy, onDelete }: {
   return (
     <section>
       <h2>Selected unit</h2>
-      <NameField value={unit.label} onChange={label => onChange({ ...unit, label })} />
-      <div className="fields">
-        {number('width', 'Width', 1)}
-        {number('depth', 'Depth', 1)}
-        {number('height', 'Height', 1)}
-        {number('elevation', 'Above floor', 0)}
-        {number('x', 'Centre X', -50000)}
-        {number('y', 'Centre Y', -50000)}
-      </div>
-      <div className="buttons">
-        <button onClick={() => onChange({ ...unit, rotation: (unit.rotation + 90) % 360 })}>Turn 90°</button>
-        <button onClick={onCopy}>Duplicate</button>
-        <button className="danger" onClick={onDelete}>Delete</button>
-      </div>
+      <fieldset disabled={locked}>
+        <NameField value={unit.label} onChange={label => onChange({ ...unit, label })} />
+        <div className="fields">
+          {number('width', 'Width', 1)}
+          {number('depth', 'Depth', 1)}
+          {number('height', 'Height', 1)}
+          {number('elevation', 'Above floor', 0)}
+          {number('x', 'Centre X', -50000)}
+          {number('y', 'Centre Y', -50000)}
+        </div>
+        <div className="buttons">
+          <button onClick={() => onChange({ ...unit, rotation: (unit.rotation + 90) % 360 })}>Turn 90°</button>
+          <button onClick={onCopy}>Duplicate</button>
+          <button className="danger" onClick={onDelete}>Delete</button>
+        </div>
+      </fieldset>
     </section>
   )
 }
@@ -72,7 +74,7 @@ const choices = {
 }
 const doorColours = ['#f2f2ee', '#d9d4c7', '#a9b5a2', '#5f7161', '#2f4250', '#3a3a3c', '#b98d5f']
 
-export function FinishesEditor({ option, onChange }: { option: DesignOption; onChange: (finishes: Finishes) => void }) {
+export function FinishesEditor({ option, locked, onChange }: { option: DesignOption; locked: boolean; onChange: (finishes: Finishes) => void }) {
   const f = option.finishes ?? defaultFinishes
   const pick = <K extends keyof typeof choices>(key: K, label: string) => (
     <label>
@@ -85,18 +87,20 @@ export function FinishesEditor({ option, onChange }: { option: DesignOption; onC
   return (
     <section>
       <h2>Finishes</h2>
-      <div className="swatches" role="group" aria-label="Door colours">
-        {doorColours.map(c => (
-          <button key={c} style={{ background: c }} aria-label={`Doors ${c}`} aria-pressed={f.doors === c} onClick={() => onChange({ ...f, doors: c })} />
-        ))}
-      </div>
-      <div className="fields">
-        <label>Doors<input type="color" value={f.doors} onChange={e => onChange({ ...f, doors: e.target.value })} /></label>
-        <label>Walls<input type="color" value={f.walls} onChange={e => onChange({ ...f, walls: e.target.value })} /></label>
-        {pick('worktop', 'Worktop')}
-        {pick('floor', 'Floor')}
-        {pick('splashback', 'Splashback')}
-      </div>
+      <fieldset disabled={locked}>
+        <div className="swatches" role="group" aria-label="Door colours">
+          {doorColours.map(c => (
+            <button key={c} style={{ background: c }} aria-label={`Doors ${c}`} aria-pressed={f.doors === c} onClick={() => onChange({ ...f, doors: c })} />
+          ))}
+        </div>
+        <div className="fields">
+          <label>Doors<input type="color" value={f.doors} onChange={e => onChange({ ...f, doors: e.target.value })} /></label>
+          <label>Walls<input type="color" value={f.walls} onChange={e => onChange({ ...f, walls: e.target.value })} /></label>
+          {pick('worktop', 'Worktop')}
+          {pick('floor', 'Floor')}
+          {pick('splashback', 'Splashback')}
+        </div>
+      </fieldset>
     </section>
   )
 }

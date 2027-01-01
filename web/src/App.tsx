@@ -76,7 +76,7 @@ export function App() {
 
 function Planner({ stored, onError, children }: { stored: StoredRoom; onError: (e: string) => void; children: React.ReactNode }) {
   const { room } = stored
-  const { options, unsaved, change, undo, add, copy, remove } = useOptions(stored.id, onError)
+  const { options, unsaved, change, undo, add, copy, setLocked, remove } = useOptions(stored.id, onError)
   const [chosen, setChosen] = useState<string | null>(null)
   const [other, setOther] = useState<string | null>(null)
   const [selected, setSelected] = useState<number | null>(null)
@@ -87,6 +87,7 @@ function Planner({ stored, onError, children }: { stored: StoredRoom; onError: (
 
   const current = options?.find(o => o.id === chosen) ?? options?.[0] ?? null
   const compared = options?.find(o => o.id === other && o.id !== current?.id) ?? null
+  const locked = current?.option.locked ?? false
   const placements = current?.option.placements ?? []
   const unit = selected === null ? null : placements[selected] ?? null
   const problems = useMemo(() => findProblems(room, placements), [room, placements])
@@ -104,7 +105,7 @@ function Planner({ stored, onError, children }: { stored: StoredRoom; onError: (
   const choose = (id: string) => { setChosen(id); setSelected(null); lastEdit.current = '' }
 
   const deleteUnit = () => {
-    if (selected === null) return
+    if (selected === null || locked) return
     setPlacements(ps => ps.filter((_, i) => i !== selected))
     setSelected(null)
   }
@@ -152,7 +153,9 @@ function Planner({ stored, onError, children }: { stored: StoredRoom; onError: (
       </header>
       <nav aria-label="Options">
         {options?.map(o => (
-          <button key={o.id} className="tab" aria-current={o.id === current?.id} onClick={() => choose(o.id)}>{o.option.name}</button>
+          <button key={o.id} className="tab" aria-current={o.id === current?.id} onClick={() => choose(o.id)}>
+            {o.option.locked && <LockIcon />}{o.option.name}
+          </button>
         ))}
         <button onClick={newOption}>New option</button>
       </nav>
@@ -162,12 +165,13 @@ function Planner({ stored, onError, children }: { stored: StoredRoom; onError: (
           <aside className="left">
             <section>
               <h2>Add a unit</h2>
+              {locked && <p className="hint">This option is locked. Copy it to try changes.</p>}
               <ul className="catalogue">
                 {catalogue.map(item => (
                   <li key={item.name}>
                     <span>{item.name}</span>
                     {item.widths.slice().sort((a, b) => a - b).map(w => (
-                      <button key={w} onClick={() => addUnit(item, w)} aria-label={`Add ${item.name}, ${w} mm wide`}>{w}</button>
+                      <button key={w} disabled={locked} onClick={() => addUnit(item, w)} aria-label={`Add ${item.name}, ${w} mm wide`}>{w}</button>
                     ))}
                   </li>
                 ))}
@@ -201,7 +205,7 @@ function Planner({ stored, onError, children }: { stored: StoredRoom; onError: (
             </div>
             {compared ? <Comparison room={room} options={[current.option, compared.option]} /> : (
               <PlanView
-                room={room} placements={placements} selected={selected} problems={troubled} hideWallUnits={hideWallUnits}
+                room={room} placements={placements} selected={selected} problems={troubled} hideWallUnits={hideWallUnits} locked={locked}
                 onSelect={setSelected}
                 onMove={(i, to, merge) => {
                   change(current.id, o => ({ ...o, placements: o.placements.map((p, j) => (j === i ? to : p)) }), merge)
@@ -214,7 +218,7 @@ function Planner({ stored, onError, children }: { stored: StoredRoom; onError: (
           <aside className="right">
             {unit && (
               <UnitEditor
-                unit={unit} onDelete={deleteUnit}
+                unit={unit} locked={locked} onDelete={deleteUnit}
                 onChange={to => setPlacements(ps => ps.map((p, i) => (i === selected ? to : p)), `unit ${selected}`)}
                 onCopy={() => { setPlacements(ps => [...ps, { ...unit, x: unit.x + 100, y: unit.y + 100 }]); setSelected(placements.length) }}
               />
@@ -227,18 +231,21 @@ function Planner({ stored, onError, children }: { stored: StoredRoom; onError: (
             </section>
             <section>
               <h2>This option</h2>
-              <NameField key={current.id} value={current.option.name} onChange={name => edit(o => ({ ...o, name }), 'name')} />
-              <label className="wide">Notes<textarea rows={3} value={current.option.notes}
-                onChange={e => edit(o => ({ ...o, notes: e.target.value }), 'notes')} /></label>
+              <fieldset disabled={locked}>
+                <NameField key={current.id} value={current.option.name} onChange={name => edit(o => ({ ...o, name }), 'name')} />
+                <label className="wide">Notes<textarea rows={3} value={current.option.notes}
+                  onChange={e => edit(o => ({ ...o, notes: e.target.value }), 'notes')} /></label>
+              </fieldset>
               <div className="buttons">
                 <button onClick={() => attempt(copy(current.id).then(o => choose(o.id)))}>Copy option</button>
-                <button onClick={() => { undo(current.id); setSelected(null); lastEdit.current = '' }}>Undo</button>
-                <button className="danger" onClick={() => {
+                <button onClick={() => attempt(setLocked(current.id, !locked))}>{locked ? 'Unlock' : 'Lock'}</button>
+                <button disabled={locked} onClick={() => { undo(current.id); setSelected(null); lastEdit.current = '' }}>Undo</button>
+                <button className="danger" disabled={locked} onClick={() => {
                   if (window.confirm(`Delete "${current.option.name}"? You can't undo this.`)) attempt(remove(current.id).then(() => choose('')))
                 }}>Delete option</button>
               </div>
             </section>
-            <FinishesEditor option={current.option} onChange={f => edit(o => ({ ...o, finishes: f }), 'finishes')} />
+            <FinishesEditor option={current.option} locked={locked} onChange={f => edit(o => ({ ...o, finishes: f }), 'finishes')} />
           </aside>
         </div>
       )}
@@ -265,6 +272,13 @@ function Comparison({ room, options }: { room: StoredRoom['room']; options: Desi
     </table>
   )
 }
+
+const LockIcon = () => (
+  <svg className="lock" viewBox="0 0 12 14" role="img" aria-label="Locked">
+    <path d="M3 6V4a3 3 0 0 1 6 0v2" fill="none" stroke="currentColor" strokeWidth="1.5" />
+    <rect x="1" y="6" width="10" height="7" rx="1.5" fill="currentColor" />
+  </svg>
+)
 
 const fileName = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'kitchen'
 

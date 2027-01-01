@@ -49,9 +49,12 @@ public record Placement(
 public record Finishes(
     string Doors, WorktopFinish Worktop, string Walls, FloorFinish Floor, SplashbackFinish Splashback);
 
-/// <summary>One candidate design for a room. A room can have any number of these.</summary>
+/// <summary>
+/// One candidate design for a room. A room can have any number of these. A Locked one can be copied or
+/// unlocked, but not changed or deleted.
+/// </summary>
 public record DesignOption(
-    string Name, string Notes, IReadOnlyList<Placement> Placements, Finishes? Finishes = null);
+    string Name, string Notes, IReadOnlyList<Placement> Placements, Finishes? Finishes = null, bool? Locked = null);
 
 public record StoredRoom(Guid Id, DateTime UpdatedAt, Room Room);
 public record StoredOption(Guid Id, Guid RoomId, DateTime UpdatedAt, DesignOption Option);
