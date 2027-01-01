@@ -8,7 +8,8 @@ const FEET = 30
 /** The first of these to match a product's name says what it is. Cabinets come first, as in "sink base unit". */
 const words: [RegExp, string][] = [
   [/\b(drawer|pan)\b.*\b(unit|cabinet|base|pack)\b|\b(unit|cabinet)\b.*\bdrawers\b/, 'Drawers'],
-  [/\bboiler\b/, 'Boiler cupboard'],
+  [/\bboiler\b.*\b(cupboard|cabinet|housing|unit)\b/, 'Boiler cupboard'],
+  [/\bboiler\b/, 'Boiler'],
   [/\b(tall|larder|tower|high cabinet|housing)\b/, 'Tall larder'],
   [/\bwall\b.*\b(unit|cabinet|cupboard)\b/, 'Wall unit'],
   [/\b(base|floor|corner)\b.*\b(unit|cabinet|cupboard)\b|\b(unit|cabinet) for (a )?sink\b/, 'Base unit'],

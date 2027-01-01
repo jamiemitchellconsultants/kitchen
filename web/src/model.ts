@@ -22,7 +22,7 @@ export type Room = {
 export type UnitKind = 'base' | 'wall' | 'tall' | 'worktop' | 'appliance'
 export type UnitModel =
   | 'doors' | 'drawers' | 'worktop' | 'sink' | 'sinkUndermount' | 'hob' | 'hobInduction' | 'hobTwoBurner' | 'hobWok' | 'hobMixed' | 'oven' | 'cooker' | 'hood'
-  | 'fridgeFreezer' | 'fridgeFreezerSteel' | 'dishwasher' | 'washer' | 'boiler' | 'table' | 'chair'
+  | 'fridgeFreezer' | 'fridgeFreezerSteel' | 'dishwasher' | 'washer' | 'boiler' | 'boilerOnView' | 'table' | 'chair'
 
 /** The side a door is hinged as you face it. `both` is a pair that opens from the middle. */
 export type Hinge = 'left' | 'right' | 'both'

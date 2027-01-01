@@ -11,3 +11,11 @@ export function needsWorktop(p: Placement, others: Placement[]): boolean {
   return !others.some(q => modelOf(q) === 'worktop' && Math.abs(q.elevation + q.height - top) <= LEVEL
     && overlapDepth(footprint(p), footprint(q)) > half)
 }
+
+/** How far it is from a unit's underside down to whatever is beneath it, or to the floor. */
+export function dropBelow(p: Placement, others: Placement[]): number {
+  const tops = others
+    .filter(q => q !== p && overlapDepth(footprint(p), footprint(q)) > 20)
+    .map(q => q.elevation + q.height + (hasWorktop(q) ? WORKTOP_THICKNESS : 0))
+  return p.elevation - Math.max(0, ...tops.filter(top => top <= p.elevation))
+}

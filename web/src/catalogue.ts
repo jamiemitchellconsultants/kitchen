@@ -33,6 +33,7 @@ export const catalogue: Item[] = [
   { name: 'Dishwasher', kind: 'appliance', model: 'dishwasher', widths: [600, 450], depth: 600, height: 870, place: 'floor' },
   { name: 'Washing machine', kind: 'appliance', model: 'washer', widths: [600], depth: 600, height: 870, place: 'floor' },
   { name: 'Boiler cupboard', kind: 'appliance', model: 'boiler', widths: [600, 500], depth: 400, height: 900, place: { above: 480 } },
+  { name: 'Boiler', kind: 'appliance', model: 'boilerOnView', widths: [440], depth: 338, height: 720, place: { above: 260 } },
   { name: 'Table', kind: 'appliance', model: 'table', widths: [1200, 900, 1600], depth: 750, height: 750, place: 'floor' },
   { name: 'Chair', kind: 'appliance', model: 'chair', widths: [450], depth: 450, height: 900, place: 'floor' },
 ]

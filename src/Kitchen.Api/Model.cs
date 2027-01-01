@@ -11,7 +11,7 @@ public enum UnitKind { Base, Wall, Tall, Worktop, Appliance }
 public enum UnitModel
 {
     Doors, Drawers, Worktop, Sink, SinkUndermount, Hob, HobInduction, HobTwoBurner, HobWok, HobMixed, Oven, Cooker, Hood,
-    FridgeFreezer, FridgeFreezerSteel, Dishwasher, Washer, Boiler, Table, Chair,
+    FridgeFreezer, FridgeFreezerSteel, Dishwasher, Washer, Boiler, BoilerOnView, Table, Chair,
 }
 
 /// <summary>Which side a door is hinged as you face it. Both is a pair that opens from the middle.</summary>
