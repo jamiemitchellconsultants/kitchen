@@ -38,8 +38,18 @@ class Builder {
     return mesh
   }
 
-  ring(radius: number, thickness: number, at: [number, number, number], material: THREE.Material) {
-    return this.add(new THREE.TorusGeometry(radius / 1000, thickness / 1000, 12, 48), material, ...at)
+  ring(radius: number, thickness: number, at: [number, number, number], material: THREE.Material, axis: 'up' | 'out' = 'out') {
+    const mesh = this.add(new THREE.TorusGeometry(radius / 1000, thickness / 1000, 12, 48), material, ...at)
+    if (axis === 'up') mesh.rotation.x = Math.PI / 2
+    return mesh
+  }
+
+  /** A level bar between two points, each given as along and out. */
+  rail(from: [number, number], to: [number, number], width: number, h: Range, material: THREE.Material) {
+    const along = to[0] - from[0], out = to[1] - from[1]
+    const size = [Math.hypot(along, out), h[1] - h[0], width].map(v => v / 1000) as [number, number, number]
+    const geometry = new RoundedBoxGeometry(...size, 2, Math.min(3, width / 3) / 1000)
+    this.add(geometry, material, (from[0] + to[0]) / 2, (from[1] + to[1]) / 2, (h[0] + h[1]) / 2).rotation.y = Math.atan2(out, along)
   }
 
   tube(points: [number, number, number][], radius: number, material: THREE.Material) {
@@ -147,14 +157,64 @@ export function buildUnit(p: Placement, m: Materials, holes: Hole[], neighbours:
     b.handle([w * 0.1, w * 0.9], [top - 185, top - 170], d - 6, m.steel)
     for (const s of [0.2, 0.8]) knob(w * s, d + 6, top - 60, 'out')
   }
-  const burners = (top: number, from: number, to: number) => {
-    const across = w > 700 ? [0.17, 0.42, 0.67] : [0.28, 0.6]
-    for (const s of across) for (const out of [0.28, 0.72]) {
-      const at = from + (to - from) * out
-      b.cylinder(out > 0.5 ? 30 : 42, 16, [w * s, at, top + 8], m.black)
-      b.box([w * s - 75, w * s + 75], [at - 4, at + 4], [top + 22, top + 30], m.black)
-      b.box([w * s - 4, w * s + 4], [at - 75, at + 75], [top + 22, top + 30], m.black)
+  const burner = (s: number, out: number, radius: number, up: number) => {
+    b.cylinder(radius + 7, 9, [s, out, up + 4.5], m.aluminium)
+    b.cylinder(radius, 9, [s, out, up + 13.5], m.burner)
+  }
+  /** A column of burners, each with its radius, under one cast iron pan support. */
+  const gasColumn = (middle: number, half: number, d: Range, up: number, rings: [number, number][]) => {
+    const bar: Range = [up + 24, up + 35], between = rings.slice(1).map(([out], i) => (out + rings[i][0]) / 2)
+    for (const side of [-half, half]) {
+      b.rail([middle + side, d[0]], [middle + side, d[1]], 10, bar, m.castIron)
+      for (const out of d) b.cylinder(6, 26, [middle + side, out, up + 13], m.castIron)
     }
+    for (const out of [...d, ...between]) b.rail([middle - half, out], [middle + half, out], 10, bar, m.castIron)
+    for (const [out, radius] of rings) {
+      burner(middle, out, radius, up)
+      const gap = radius * 0.75, ends = [...d, ...between].sort((x, y) => x - y)
+      for (const side of [-1, 1]) b.rail([middle + side * gap, out], [middle + side * (half + 14), out], 9, [up + 26, up + 38], m.castIron)
+      b.rail([middle, out - gap], [middle, ends.filter(e => e < out).at(-1)!], 9, [up + 26, up + 38], m.castIron)
+      b.rail([middle, out + gap], [middle, ends.find(e => e > out)!], 9, [up + 26, up + 38], m.castIron)
+    }
+  }
+  const burners = (up: number, d: Range, across: number[]) => {
+    const half = Math.min(118, ((across.at(-1)! - across[0]) / (across.length - 1)) / 2 - 8)
+    const deep = d[1] - d[0]
+    across.forEach((s, i) => gasColumn(s, half, d, up, [[d[0] + deep * 0.26, i % 2 ? 36 : 30], [d[0] + deep * 0.75, i % 2 ? 24 : 46]]))
+  }
+  const hobKnob = (s: number, out: number, up: number, turn = 0) => {
+    b.cylinder(25, 2, [s, out, up + 1], m.black)
+    b.cylinder(20, 20, [s, out, up + 11], m.aluminium)
+    b.rail([s - 18 * Math.sin(turn), out - 18 * Math.cos(turn)], [s + 18 * Math.sin(turn), out + 18 * Math.cos(turn)], 7, [up + 20, up + 25], m.aluminium)
+  }
+  const hobGlass = (s: Range) => {
+    b.box([s[0] + 2.5, s[1] - 2.5], [0, d], [0, 6], m.hobGlass, 1)
+    for (const edge of [s[0], s[1] - 2.5]) b.box([edge, edge + 2.5], [0, d], [0, 7], m.aluminium)
+  }
+  /** The brushed strip along the back of a gas module. */
+  const hobBack = (s: Range) => b.box([s[0] + 5, s[1] - 5], [3, 38], [6, 7], m.castIron)
+  const wok = (s: Range) => {
+    const middle = (s[0] + s[1]) / 2, out = d * 0.44
+    b.cylinder(66, 10, [middle, out, 11], m.aluminium)
+    b.cylinder(58, 10, [middle, out, 18], m.burner)
+    b.cylinder(34, 4, [middle, out, 24], m.aluminium)
+    b.cylinder(26, 12, [middle, out, 28], m.burner)
+    b.ring(106, 6, [middle, out, 34], m.castIron, 'up')
+    for (let i = 0; i < 6; i++) {
+      const a = (i * Math.PI) / 3, at = (r: number): [number, number] => [middle + r * Math.cos(a), out + r * Math.sin(a)]
+      b.rail(at(70), at(133), 11, [33, 46], m.castIron)
+      b.cylinder(5, 28, [...at(106), 20], m.castIron)
+    }
+    hobKnob(middle - 63, d - 44, 6, 0.6)
+  }
+  const induction = (s: Range) => {
+    const columns = Math.max(1, Math.round((s[1] - s[0]) / 300)), each = (s[1] - s[0]) / columns
+    for (let i = 0; i < columns; i++) {
+      const middle = s[0] + each * (i + 0.5)
+      b.box([middle - 105, middle + 105], [34, d - 88], [6, 6.4], m.inductionZone)
+    }
+    const middle = (s[0] + s[1]) / 2
+    b.box([middle - 125, middle + 125], [d - 68, d - 14], [6, 6.4], m.inductionControls)
   }
 
   switch (model) {
@@ -206,8 +266,29 @@ export function buildUnit(p: Placement, m: Materials, holes: Hole[], neighbours:
     }
     case 'hob':
       b.box(all, [0, d], [0, 10], m.steel, 3)
-      burners(10, 0, d)
-      for (let i = 0; i < 4; i++) knob(w * 0.9, d * (0.22 + i * 0.18), 18, 'up')
+      // The controls are on the right as you face it.
+      burners(10, [30, d - 30], w > 700 ? [0.33, 0.58, 0.83].map(s => w * s) : [w * 0.4, w * 0.78])
+      for (let i = 0; i < 4; i++) hobKnob(w * 0.09, d * (0.26 + i * 0.16), 10)
+      break
+    case 'hobInduction':
+      hobGlass(all)
+      induction(all)
+      break
+    case 'hobTwoBurner':
+      hobGlass(all)
+      hobBack(all)
+      gasColumn(w / 2, Math.min(106, w * 0.36), [26, d * 0.82], 6, [[d * 0.245, 46], [d * 0.655, 31]])
+      for (const side of [-63, 63]) hobKnob(w / 2 + side, d - 44, 6, side < 0 ? 0.6 : 0)
+      break
+    case 'hobWok':
+      hobGlass(all)
+      hobBack(all)
+      wok(all)
+      break
+    case 'hobMixed':
+      hobGlass(all)
+      wok([w * 0.66, w])
+      induction([0, w * 0.66])
       break
     case 'oven':
       b.box(all, [0, d - 40], [0, h], m.carcass)
@@ -219,7 +300,7 @@ export function buildUnit(p: Placement, m: Materials, holes: Hole[], neighbours:
       b.box(all, [0, d - 20], [h - 20, h], m.black, 2)
       b.box([2, w - 2], [d - 40, d - 10], [60, h - 614], m.steel, 2)
       ovenFront(h - 20)
-      burners(h, 40, d - 40)
+      burners(h, [40, d - 50], w > 700 ? [0.2, 0.5, 0.8].map(s => w * s) : [w * 0.28, w * 0.72])
       break
     case 'hood': {
       const canopy = Math.min(260, h * 0.5)
@@ -235,6 +316,17 @@ export function buildUnit(p: Placement, m: Materials, holes: Hole[], neighbours:
       for (const [from, to, low] of [[90, split, split * 0.5], [split, h, split + 40]]) {
         b.box([2, w - 2], [d - 20, d], [from + 2, to - 2], m.doors, 3)
         b.handle([39, 51], [low, low + Math.min(500, to - low - 40)], d, m.bar)
+      }
+      break
+    }
+    case 'fridgeFreezerSteel': {
+      b.box(all, [0, d - 64], [28, h], m.silverPaint, 3)
+      b.box([20, w - 20], [60, d - 90], [0, 28], m.black)
+      const split = h * 0.475
+      for (const [from, to] of [[34, split - 4], [split + 4, h]]) {
+        // The front stands proud of the door on both sides, which makes a grip all the way down.
+        b.box([20, w - 20], [d - 62, d - 14], [from + 3, to - 3], m.castIron)
+        b.box([0, w], [d - 16, d], [from, to], m.brushedSteel, 4)
       }
       break
     }

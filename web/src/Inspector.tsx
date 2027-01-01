@@ -76,7 +76,7 @@ export function UnitEditor({ unit, locked, onChange, onCopy, onDelete }: {
 }
 
 const choices = {
-  worktop: { oak: 'Oak', walnut: 'Walnut', white: 'White stone', grey: 'Grey stone', black: 'Black stone' },
+  worktop: { oak: 'Oak', walnut: 'Walnut', white: 'White stone', grey: 'Grey stone', black: 'Black stone', paleStone: 'Pale sintered stone' },
   floor: { stoneTile: 'Stone tile', darkTile: 'Dark tile', oak: 'Oak boards', walnut: 'Walnut boards' },
   splashback: { none: 'None', metroTile: 'Metro tiles', worktop: 'Same as worktop' },
 }
