@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { money, shopOf } from './products'
 import { defaultFinishes, type DesignOption, type Finishes, type Placement } from './model'
 
 /** A number that takes effect as you type, and goes back to the last good value if you leave it unfinished. */
@@ -49,6 +50,13 @@ export function UnitEditor({ unit, locked, onChange, onCopy, onDelete }: {
       <h2>Selected unit</h2>
       <fieldset disabled={locked}>
         <NameField value={unit.label} onChange={label => onChange({ ...unit, label })} />
+        {unit.product && (
+          <p>
+            {unit.product.price === undefined ? 'No price' : money(unit.product.price)}
+            {unit.product.url && <> from <a href={unit.product.url} target="_blank" rel="noreferrer">{shopOf(unit.product.url)}</a></>}{' '}
+            <button onClick={() => onChange({ ...unit, product: undefined })}>Make generic</button>
+          </p>
+        )}
         <div className="fields">
           {number('width', 'Width', 1)}
           {number('depth', 'Depth', 1)}

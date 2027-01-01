@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from './api'
 import { catalogue, makePlacement } from './catalogue'
-import { figuresFor, findProblems } from './checks'
+import { figuresFor, findProblems, priceOf } from './checks'
 import { FinishesEditor, NameField, UnitEditor } from './Inspector'
-import { isInset, type DesignOption, type KitchenFile, type Placement, type StoredRoom } from './model'
+import { isInset, type DesignOption, type KitchenFile, type Placement, type Product, type StoredRoom } from './model'
 import { PlanView } from './PlanView'
+import { ProductPanel } from './ProductPanel'
+import { money, placeProduct, replaceWith } from './products'
 import { useOptions } from './useOptions'
 import { CameraLink, View3D, type View3DHandle, type Viewpoint } from './View3D'
 
@@ -110,16 +112,21 @@ function Planner({ stored, onError, children }: { stored: StoredRoom; onError: (
     setSelected(null)
   }
 
-  const addUnit = (item: (typeof catalogue)[number], width: number) => {
-    if (!current) return
+  const addUnit = (make: (middle: { x: number; y: number }) => Placement) => {
     const xs = room.corners.map(c => c.x), ys = room.corners.map(c => c.y)
     const middle = { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 }
-    const unit = makePlacement(item, width, middle, placements, room.ceilingHeight)
+    const unit = make(middle)
     // A sink or hob goes straight into the selected unit, if there is one.
     const host = selected === null ? null : placements[selected]
     const placed = host && isInset(unit) && !isInset(host) ? { ...unit, x: host.x, y: host.y, rotation: host.rotation } : unit
     setPlacements(ps => [...ps, placed])
     setSelected(placements.length)
+  }
+
+  const replaceUnit = (product: Product) => {
+    if (!unit) return
+    const others = placements.filter(p => p !== unit)
+    setPlacements(ps => ps.map((p, i) => (i === selected ? replaceWith(product, p, others, room.ceilingHeight) : p)))
   }
 
   const newOption = () => attempt(api.addOption(stored.id, { name: `Option ${(options?.length ?? 0) + 1}`, notes: '', placements: [] })
@@ -163,6 +170,10 @@ function Planner({ stored, onError, children }: { stored: StoredRoom; onError: (
       {!current ? <main className="empty">{options && <p>This room has no options yet. Add one to start.</p>}</main> : (
         <div className="workspace">
           <aside className="left">
+            <ProductPanel
+              canReplace={unit?.label ?? null} locked={locked} onReplace={replaceUnit} onError={onError}
+              onAdd={product => addUnit(middle => placeProduct(product, middle, placements, room.ceilingHeight))}
+            />
             <section>
               <h2>Add a unit</h2>
               {locked && <p className="hint">This option is locked. Copy it to try changes.</p>}
@@ -171,7 +182,7 @@ function Planner({ stored, onError, children }: { stored: StoredRoom; onError: (
                   <li key={item.name}>
                     <span>{item.name}</span>
                     {item.widths.slice().sort((a, b) => a - b).map(w => (
-                      <button key={w} disabled={locked} onClick={() => addUnit(item, w)} aria-label={`Add ${item.name}, ${w} mm wide`}>{w}</button>
+                      <button key={w} disabled={locked} onClick={() => addUnit(middle => makePlacement(item, w, middle, placements, room.ceilingHeight))} aria-label={`Add ${item.name}, ${w} mm wide`}>{w}</button>
                     ))}
                   </li>
                 ))}
@@ -231,6 +242,7 @@ function Planner({ stored, onError, children }: { stored: StoredRoom; onError: (
             </section>
             <section>
               <h2>This option</h2>
+              <p>{priceText(priceOf(placements))}</p>
               <fieldset disabled={locked}>
                 <NameField key={current.id} value={current.option.name} onChange={name => edit(o => ({ ...o, name }), 'name')} />
                 <label className="wide">Notes<textarea rows={3} value={current.option.notes}
@@ -260,6 +272,8 @@ function Comparison({ room, options }: { room: StoredRoom['room']; options: Desi
     ['Wall cupboards', f => metres(f.wallStorage)],
     ['Tall cupboards', f => metres(f.tallStorage)],
     ['Clear worktop', f => `${f.worktop.toFixed(2)} m²`],
+    ['Price of chosen products', f => money(f.price)],
+    ['Units without a price', f => String(f.unpriced)],
     ['Things to check', f => String(f.problems)],
   ]
   return (
@@ -272,6 +286,9 @@ function Comparison({ room, options }: { room: StoredRoom['room']; options: Desi
     </table>
   )
 }
+
+const priceText = ({ price, unpriced }: ReturnType<typeof priceOf>) =>
+  `${money(price)} of products chosen. ${unpriced === 0 ? 'Everything has a price.' : `${unpriced} unit${unpriced === 1 ? '' : 's'} without a price.`}`
 
 const LockIcon = () => (
   <svg className="lock" viewBox="0 0 12 14" role="img" aria-label="Locked">

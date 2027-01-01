@@ -35,6 +35,8 @@ builder.Services.AddSingleton(services => new Store(
     services.GetRequiredService<NpgsqlDataSource>(),
     services.GetRequiredService<IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions>>().Value.SerializerOptions));
 
+builder.Services.AddSingleton<PageFetcher>();
+
 var app = builder.Build();
 app.UseExceptionHandler(new ExceptionHandlerOptions
 {
@@ -88,6 +90,34 @@ options.MapPost("/{id:guid}/copy", async (Guid id, CopyRequest request, Store st
     var copy = original.Option with { Name = request.Name, Locked = null };
     return Invalid(Validation.Check(copy)) ?? Created(await store.AddOption(original.RoomId, copy));
 });
+
+var products = app.MapGroup("/api/products").WithTags("Products");
+products.MapGet("/", (Store store) => store.Products());
+products.MapPost("/", async (Product product, Store store) =>
+{
+    if (Invalid(Validation.Check(product)) is { } problem) return problem;
+    return Results.Created((string?)null, await store.AddProduct(product));
+}).Produces<StoredProduct>(201);
+products.MapPut("/{id:guid}", async (Guid id, Product product, Store store) =>
+    Invalid(Validation.Check(product)) ?? Found(await store.ReplaceProduct(id, product)));
+products.MapDelete("/{id:guid}", async (Guid id, Store store) =>
+    await store.DeleteProduct(id) ? Results.NoContent() : Results.NotFound());
+// Reads what it can and saves nothing, so that you can check it first.
+products.MapPost("/read", async (ReadRequest request, PageFetcher pages, CancellationToken cancel) =>
+{
+    if (request.Text is { Length: > 0 and <= 500_000 } text) return Results.Ok(ProductReader.ReadText(text));
+    if (!Validation.IsWebAddress(request.Url))
+        return Results.Problem("Paste a link that starts with https://.", statusCode: 400);
+    try
+    {
+        var (html, address) = await pages.Fetch(new Uri(request.Url!), cancel);
+        return Results.Ok(ProductReader.ReadPage(html, address));
+    }
+    catch (PageException e)
+    {
+        return Results.Problem(e.Message, statusCode: 502);
+    }
+}).Produces<ProductDetails>();
 
 app.Run();
 

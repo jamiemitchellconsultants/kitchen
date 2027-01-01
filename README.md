@@ -7,7 +7,7 @@ Scan a kitchen, then generate and compare design options for it.
 | 1. Foundations | Room format, API and database in Docker | Built |
 | 2. Scanner | iPhone app that scans the room and sends it to the API | Built, and used on a real room |
 | 3. Planner | Browser app to lay out units and see each option in 3D | Built |
-| 4. Product finder | Real products, with sizes and prices, in place of generic units | Planned |
+| 4. Product finder | Real products, with sizes and prices, in place of generic units | Built |
 
 ## Run it
 
@@ -32,7 +32,8 @@ Open <http://localhost:8080>. Choose a room, then an option.
 
 - **Add** a unit from the list on the left, then drag it on the plan. Units snap to walls and to each
   other. Hold Alt to place one freely, or use the arrow keys to move it 10 mm (100 mm with Shift).
-- **Select** a unit on the plan or in 3D to change its size and position. To fit a sink or hob into a
+- **Select** a unit on the plan or in 3D to change its size and position. On the plan,
+  click again to select what is underneath, such as an oven under a hob. To fit a sink or hob into a
   unit, select the unit first.
 - **Copy option** gives you a variation to change. **Compare with** shows two options side by side, with
   the same camera and their storage and worktop figures.
@@ -41,8 +42,19 @@ Open <http://localhost:8080>. Choose a room, then an option.
 - **Export** saves a room and all its options as a `.kitchen.json` file, and **Import** loads one. Git
   ignores these files, because they hold real measurements.
 
-Changes save themselves. The pictures show size, position and colour. The doors, handles and appliances
-are generic until real products are added in step 4.
+Changes save themselves.
+
+### Use real products
+
+Paste a link to a shop's product page under **Your products** and choose **Read**. Check the size and price
+it found, then save. **Add** puts the product in the room, and **Replace selected** swaps it for the unit
+you have selected. Each option then shows what its products cost, and how many units still have no price.
+
+Some shops refuse to give their pages to anything but a browser. If that happens, open the page yourself,
+copy everything on it, and paste it into **Page text**. The planner reads the size and price from that.
+
+A product gives a unit its size, price and link. The pictures still show generic doors, handles and appliances.
+Prices are as they were when you chose the product.
 
 ## Rooms and options
 
@@ -57,6 +69,9 @@ original. [docs/room-format.md](docs/room-format.md) defines both.
 | `GET`, `POST /api/rooms/{id}/options` | List or add options for a room |
 | `GET`, `PUT`, `DELETE /api/options/{id}` | Read, change or delete an option |
 | `POST /api/options/{id}/copy` | Copy an option under a new name |
+| `GET`, `POST /api/products` | List or add products |
+| `PUT`, `DELETE /api/products/{id}` | Change or remove a product |
+| `POST /api/products/read` | Read the details from a link to a product, or from a page's text, without saving |
 
 ## Scan your kitchen
 

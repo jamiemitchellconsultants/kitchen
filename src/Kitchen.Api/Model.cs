@@ -43,7 +43,10 @@ public record Placement(
     UnitKind Kind, string Label,
     int Width, int Depth, int Height,
     int X, int Y, int Elevation, double Rotation,
-    UnitModel? Model = null);
+    UnitModel? Model = null, ChosenProduct? Product = null);
+
+/// <summary>The real product chosen for a placement, as it was when chosen. The price is in pounds.</summary>
+public record ChosenProduct(string Name, decimal? Price = null, string? Url = null);
 
 /// <summary>Colours and materials. Doors and Walls are colours such as #f2f2ee.</summary>
 public record Finishes(
@@ -55,6 +58,16 @@ public record Finishes(
 /// </summary>
 public record DesignOption(
     string Name, string Notes, IReadOnlyList<Placement> Placements, Finishes? Finishes = null, bool? Locked = null);
+
+/// <summary>A real product to use in designs, with its own size. The price is in pounds.</summary>
+public record Product(
+    string Name, UnitKind Kind, UnitModel Model, int Width, int Depth, int Height,
+    decimal? Price = null, string? Url = null, string? Image = null);
+
+public record StoredProduct(Guid Id, DateTime UpdatedAt, Product Product);
+
+/// <summary>Either a link to a product page, or the text copied from one.</summary>
+public record ReadRequest(string? Url = null, string? Text = null);
 
 public record StoredRoom(Guid Id, DateTime UpdatedAt, Room Room);
 public record StoredOption(Guid Id, Guid RoomId, DateTime UpdatedAt, DesignOption Option);

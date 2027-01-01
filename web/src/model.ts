@@ -35,6 +35,8 @@ export type Placement = {
   elevation: number
   rotation: number
   model?: UnitModel
+  /** The real product chosen, as it was when chosen. */
+  product?: { name: string; price?: number; url?: string }
 }
 
 export type Finishes = {
@@ -47,6 +49,24 @@ export type Finishes = {
 
 /** A locked option can be copied or unlocked, but not changed or deleted. */
 export type DesignOption = { name: string; notes: string; placements: Placement[]; finishes?: Finishes; locked?: boolean }
+
+/** A real product. The price is in pounds. */
+export type Product = {
+  name: string
+  kind: UnitKind
+  model: UnitModel
+  width: number
+  depth: number
+  height: number
+  price?: number
+  url?: string
+  image?: string
+}
+
+/** What could be read from a shop's page. */
+export type ProductDetails = Partial<Omit<Product, 'kind' | 'model'>>
+
+export type StoredProduct = { id: string; updatedAt: string; product: Product }
 export type StoredRoom = { id: string; updatedAt: string; room: Room }
 export type StoredOption = { id: string; roomId: string; updatedAt: string; option: DesignOption }
 

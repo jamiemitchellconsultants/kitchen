@@ -51,7 +51,19 @@ function fitsInside(a: Placement, b: Placement): boolean {
   return modelOf(a) === 'chair' && modelOf(b) === 'table'
 }
 
-export type Figures = { baseStorage: number; wallStorage: number; tallStorage: number; worktop: number; problems: number }
+export type Figures = {
+  baseStorage: number; wallStorage: number; tallStorage: number; worktop: number; problems: number
+  /** The total price of the real products, and how many units don't have a price yet. */
+  price: number; unpriced: number
+}
+
+export function priceOf(placements: Placement[]) {
+  const prices = placements.map(p => p.product?.price)
+  return {
+    price: prices.reduce<number>((sum, p) => sum + Math.round((p ?? 0) * 100), 0) / 100,
+    unpriced: placements.filter((p, i) => prices[i] === undefined && !['table', 'chair'].includes(modelOf(p))).length,
+  }
+}
 
 /** Figures for comparing options. Storage is the total width of cupboards and drawers; worktop is clear area in m². */
 export function figuresFor(room: Room, placements: Placement[]): Figures {
@@ -62,5 +74,6 @@ export function figuresFor(room: Room, placements: Placement[]): Figures {
   return {
     baseStorage: storage('base'), wallStorage: storage('wall'), tallStorage: storage('tall'),
     worktop: Math.max(0, surface), problems: findProblems(room, placements).length,
+    ...priceOf(placements),
   }
 }

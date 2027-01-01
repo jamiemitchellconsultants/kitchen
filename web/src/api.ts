@@ -1,4 +1,4 @@
-import type { DesignOption, Room, StoredOption, StoredRoom } from './model'
+import type { DesignOption, Product, ProductDetails, Room, StoredOption, StoredProduct, StoredRoom } from './model'
 
 async function request<T>(method: string, path: string, body?: unknown, keepalive = false): Promise<T> {
   const response = await fetch(`/api/${path}`, {
@@ -24,4 +24,9 @@ export const api = {
     request<StoredOption>('PUT', `options/${id}`, option, keepalive),
   copyOption: (id: string, name: string) => request<StoredOption>('POST', `options/${id}/copy`, { name }),
   deleteOption: (id: string) => request<void>('DELETE', `options/${id}`),
+  products: () => request<StoredProduct[]>('GET', 'products'),
+  readProduct: (from: { url: string } | { text: string }) => request<ProductDetails>('POST', 'products/read', from),
+  addProduct: (product: Product) => request<StoredProduct>('POST', 'products', product),
+  saveProduct: (id: string, product: Product) => request<StoredProduct>('PUT', `products/${id}`, product),
+  deleteProduct: (id: string) => request<void>('DELETE', `products/${id}`),
 }

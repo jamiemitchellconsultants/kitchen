@@ -19,6 +19,10 @@ public sealed class Store(NpgsqlDataSource db, JsonSerializerOptions json)
                 room_id uuid not null references rooms(id) on delete cascade,
                 updated_at timestamptz not null default now(),
                 document jsonb not null);
+            create table if not exists products (
+                id uuid primary key,
+                updated_at timestamptz not null default now(),
+                document jsonb not null);
             create index if not exists options_room_id on options(room_id);
             """);
         await command.ExecuteNonQueryAsync();
@@ -75,6 +79,19 @@ public sealed class Store(NpgsqlDataSource db, JsonSerializerOptions json)
     public Task<bool> DeleteOption(Guid id) =>
         Delete("delete from options where id = $1 and document->'locked' is distinct from 'true'", id);
 
+    public Task<List<StoredProduct>> Products() =>
+        Query("select id, updated_at, document from products order by id desc", ReadProduct);
+
+    public async Task<StoredProduct> AddProduct(Product product) =>
+        (await One("insert into products (id, document) values ($1, $2) returning id, updated_at, document",
+            ReadProduct, Id(Guid.CreateVersion7()), Document(product)))!;
+
+    public Task<StoredProduct?> ReplaceProduct(Guid id, Product product) =>
+        One("update products set document = $2, updated_at = now() where id = $1 returning id, updated_at, document",
+            ReadProduct, Id(id), Document(product));
+
+    public Task<bool> DeleteProduct(Guid id) => Delete("delete from products where id = $1", id);
+
     private async Task<List<T>> Query<T>(string sql, Func<NpgsqlDataReader, T> read, params NpgsqlParameter[] parameters)
     {
         await using var command = db.CreateCommand(sql);
@@ -102,6 +119,9 @@ public sealed class Store(NpgsqlDataSource db, JsonSerializerOptions json)
 
     private StoredRoom ReadRoom(NpgsqlDataReader r) =>
         new(r.GetGuid(0), r.GetDateTime(1), JsonSerializer.Deserialize<Room>(r.GetString(2), json)!);
+
+    private StoredProduct ReadProduct(NpgsqlDataReader r) =>
+        new(r.GetGuid(0), r.GetDateTime(1), JsonSerializer.Deserialize<Product>(r.GetString(2), json)!);
 
     private StoredOption ReadOption(NpgsqlDataReader r) =>
         new(r.GetGuid(0), r.GetGuid(1), r.GetDateTime(2), JsonSerializer.Deserialize<DesignOption>(r.GetString(3), json)!);

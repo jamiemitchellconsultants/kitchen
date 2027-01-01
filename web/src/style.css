@@ -39,9 +39,21 @@ figcaption { position: absolute; left: 8px; top: 8px; padding: 2px 8px; border-r
 .catalogue span { flex-basis: 100%; }
 .catalogue button { padding: 2px 6px; font-variant-numeric: tabular-nums; }
 .problems button { border: 0; padding: 3px 0; text-align: left; color: var(--bad); background: none; }
+.quiet { color: var(--quiet); }
+p { margin: 0 0 8px; }
+form.link { display: flex; gap: 6px; margin-bottom: 8px; }
+form.link input { flex: 1; min-width: 0; }
+form.product { padding: 10px; margin-bottom: 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--ground); }
+.primary { background: var(--ink); border-color: var(--ink); color: #fff; }
+.products { list-style: none; margin: 0; padding: 0; }
+.products li { display: flex; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); }
+.products li > div { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.products img { width: 44px; height: 44px; object-fit: contain; background: #fff; }
+.products button { padding: 2px 6px; }
+.products .buttons { margin-top: 2px; gap: 4px; }
 .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .fields label, label.wide { display: grid; gap: 2px; color: var(--quiet); }
-.fields input, .fields select, .wide input, .wide textarea { width: 100%; color: var(--ink); }
+.fields input, .fields select, .wide input, .wide select, .wide textarea { width: 100%; color: var(--ink); }
 input[type='color'] { height: 30px; padding: 2px; }
 label.wide { margin-bottom: 8px; }
 .check { display: flex; gap: 4px; align-items: center; }

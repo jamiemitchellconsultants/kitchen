@@ -144,6 +144,45 @@ public class ApiTests(WebApplicationFactory<Program> factory) : IClassFixture<We
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
 
+    [Fact]
+    public async Task Products_can_be_saved_changed_and_deleted()
+    {
+        var oven = new JsonObject
+        {
+            ["name"] = "Made-up oven", ["kind"] = "appliance", ["model"] = "oven",
+            ["width"] = 594, ["depth"] = 548, ["height"] = 595, ["price"] = 349.99, ["url"] = "https://shop.example/oven",
+        };
+        var response = await api.PostAsJsonAsync("/api/products", oven, Stop);
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var id = (string)(await response.Content.ReadFromJsonAsync<JsonNode>(Stop))!["id"]!;
+
+        oven["price"] = 299;
+        (await api.PutAsJsonAsync($"/api/products/{id}", oven, Stop)).EnsureSuccessStatusCode();
+        var saved = (await api.GetFromJsonAsync<JsonArray>("/api/products", Stop))!.Single(p => (string)p!["id"]! == id);
+        Assert.True(JsonNode.DeepEquals(oven, saved!["product"]));
+
+        oven["url"] = "javascript:alert(1)";
+        Assert.Equal(HttpStatusCode.BadRequest, (await api.PutAsJsonAsync($"/api/products/{id}", oven, Stop)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await api.DeleteAsync($"/api/products/{id}", Stop)).StatusCode);
+    }
+
+    [Theory]
+    [InlineData("http://localhost:5432/", HttpStatusCode.BadGateway)]
+    [InlineData("http://127.0.0.1/", HttpStatusCode.BadGateway)]
+    [InlineData("file:///etc/passwd", HttpStatusCode.BadRequest)]
+    [InlineData("oven", HttpStatusCode.BadRequest)]
+    public async Task Only_public_web_pages_are_read(string url, HttpStatusCode expected) =>
+        Assert.Equal(expected, (await api.PostAsJsonAsync("/api/products/read", new JsonObject { ["url"] = url }, Stop)).StatusCode);
+
+    [Fact]
+    public async Task Copied_text_is_read()
+    {
+        var response = await api.PostAsJsonAsync("/api/products/read", new JsonObject { ["text"] = "£59\nWidth: 60 cm" }, Stop);
+        var found = await response.Content.ReadFromJsonAsync<JsonNode>(Stop);
+        Assert.Equal(59, (int)found!["price"]!);
+        Assert.Equal(600, (int)found["width"]!);
+    }
+
     [Theory]
     [InlineData("/health")]
     [InlineData("/openapi/v1.json")]
