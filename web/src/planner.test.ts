@@ -7,7 +7,7 @@ import { footprint, outsideBy, overlapDepth, unitsAt, wallsOf } from './geometry
 import { hingeOf, type DesignOption, type Placement, type Product, type Room } from './model'
 import { guessItem, money, placeProduct, replaceWith } from './products'
 import { snap } from './snap'
-import { needsWorktop } from './worktops'
+import { dropBelow, needsWorktop } from './worktops'
 import { bowlOf, drainerOf } from './sink'
 import { splashbackPanels } from './splashback'
 
@@ -164,6 +164,20 @@ describe('worktops', () => {
   })
 })
 
+describe('what is beneath a unit', () => {
+  const boiler = unit({ kind: 'appliance', model: 'boilerOnView', width: 440, depth: 338, height: 720, x: 1000, y: 169, elevation: 1180 })
+
+  it('measures down to the worktop under it, or to the floor', () => {
+    expect(dropBelow(boiler, [boiler, unit({ height: 877 })])).toBe(1180 - 917)
+    expect(dropBelow(boiler, [unit({ kind: 'worktop', model: 'worktop', elevation: 877, height: 40 })])).toBe(1180 - 917)
+    expect(dropBelow(boiler, [unit({ x: 3000 })])).toBe(1180)
+  })
+
+  it('ignores what is higher up, and what it only touches', () => {
+    expect(dropBelow(boiler, [unit({ kind: 'wall', elevation: 1390, height: 720 }), unit({ x: 1520 })])).toBe(1180)
+  })
+})
+
 describe('sinks', () => {
   const undermounted = (width: number) => unit({ kind: 'appliance', model: 'sinkUndermount', width, depth: 505, height: 220 })
 
@@ -225,6 +239,8 @@ describe('products', () => {
     ['Single bowl undermount sink', 'Undermounted sink'],
     ['Under-mounted kitchen sink 450mm', 'Undermounted sink'],
     ['Chimney cooker hood', 'Hood'],
+    ['Combi boiler 28kW', 'Boiler'],
+    ['Boiler housing wall unit', 'Boiler cupboard'],
     ['Free-standing washer dryer', 'Washing machine'],
   ])('works out what %s is', (name, type) => expect(guessItem(name)?.name).toBe(type))
 

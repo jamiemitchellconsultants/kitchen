@@ -141,9 +141,10 @@ function cut(rect: Hole, hole: Hole): Hole[] {
 /**
  * Draws one placement. `holes` are sink bowls to cut through it, `carved` are drainers to
  * leave out of its worktop because the sink draws them, and `neighbours` are units whose
- * own worktops its front edge must not run into, all in its own measurements. `ownTop` adds a worktop to it.
+ * own worktops its front edge must not run into, all in its own measurements. `ownTop` adds a worktop to it,
+ * and `drop` is how far it is down to what is beneath.
  */
-export function buildUnit(p: Placement, m: Materials, holes: Hole[], carved: Hole[], neighbours: Hole[], ownTop: boolean): THREE.Group {
+export function buildUnit(p: Placement, m: Materials, holes: Hole[], carved: Hole[], neighbours: Hole[], ownTop: boolean, drop: number): THREE.Group {
   const b = new Builder(p)
   const { width: w, depth: d, height: h } = p
   const model = modelOf(p)
@@ -359,6 +360,25 @@ export function buildUnit(p: Placement, m: Materials, holes: Hole[], carved: Hol
         b.box([20, w - 20], [d - 62, d - 14], [from + 3, to - 3], m.castIron)
         b.box([0, w], [d - 16, d], [from, to], m.brushedSteel, 4)
       }
+      break
+    }
+    case 'boilerOnView': {
+      b.box(all, [8, d], [0, h], m.casing, 14)
+      b.box([8, w - 8], [d - 1, d + 0.6], [h * 0.385, h * 0.385 + 3], m.controls)
+      // The controls, as you face them: a display, a small dial, a clock and a button.
+      const panel: Range = [h * 0.11, h * 0.28], middle = (panel[0] + panel[1]) / 2
+      b.box([w * 0.2, w * 0.82], [d - 2, d + 4], panel, m.controls, 2)
+      b.box([w * 0.7, w * 0.8], [d + 3, d + 5], [middle + 6, middle + 42], m.glass)
+      b.cylinder(13, 12, [w * 0.6, d + 9, middle + 2], m.casing, 'out')
+      b.cylinder(33, 6, [w * 0.46, d + 6, middle + 8], m.steel, 'out')
+      b.cylinder(27, 3, [w * 0.46, d + 9.5, middle + 8], m.casing, 'out')
+      b.cylinder(8, 6, [w * 0.3, d + 6, middle - 24], m.casing, 'out')
+      // The flue, up and back through the wall.
+      const flue = w * 0.4
+      b.tube([[flue, 150, h - 10], [flue, 150, h + 40], [flue, 128, h + 88], [flue, 80, h + 108], [flue, 0, h + 110]], 50, m.casing)
+      b.cylinder(78, 8, [flue, 4, h + 110], m.casing, 'out')
+      for (const [at, radius] of [[0.16, 11], [0.33, 8], [0.5, 8], [0.67, 8], [0.84, 11]])
+        b.cylinder(radius, drop, [w * at, 70, -drop / 2], m.copper)
       break
     }
     case 'dishwasher':
