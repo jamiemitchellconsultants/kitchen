@@ -44,6 +44,7 @@ An option has a `name`, `notes`, a list of `placements` and, if you like, `finis
 | `elevation` | Height of its underside, 0 for anything on the floor |
 | `rotation` | From 0 up to, but not including, 360. At 0 its back faces down the page, against wall 0 of the example. |
 | `model` | Optional. What to draw it as: `doors`, `drawers`, `worktop`, `sink`, `hob`, `hobInduction`, `hobTwoBurner`, `hobWok`, `hobMixed`, `oven`, `cooker`, `hood`, `fridgeFreezer`, `fridgeFreezerSteel`, `dishwasher`, `washer`, `boiler`, `table` or `chair` |
+| `hinge` | Optional, for things with doors. The side they are hinged as you face them: `left`, `right`, or `both` for a pair that opens from the middle. Without it, doors up to 650 wide are hinged on the left and wider ones are a pair. |
 | `product` | Optional. The real product chosen: its `name`, and if known its `price` in pounds and `url`. It is a copy, so changing your list of products doesn't change a design. |
 
 In a rectangular room drawn as above, units backing onto walls 0, 1, 2 and 3 have rotations 0, 90, 180 and 270.

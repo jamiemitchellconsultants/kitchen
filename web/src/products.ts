@@ -1,5 +1,5 @@
 import { catalogue, makePlacement, type Item } from './catalogue'
-import { isInset, modelOf, type Placement, type Product, type ProductDetails } from './model'
+import { hingeOf, isInset, modelOf, type Placement, type Product, type ProductDetails } from './model'
 
 /** Units are made a little narrower than the space they fill, and have feet that take up small differences. */
 const SIDE_GAP = 12
@@ -54,7 +54,9 @@ export function placeProduct(product: Product, at: { x: number; y: number }, exi
 /** Puts a product where a unit is now, with its back against the same wall. */
 export function replaceWith(product: Product, unit: Placement, existing: Placement[], ceiling: number): Placement {
   const same = unit.kind === product.kind && modelOf(unit) === product.model
-  const slot = same ? unit : { ...placeProduct(product, unit, existing, ceiling), x: unit.x, y: unit.y, rotation: unit.rotation }
+  const placed = placeProduct(product, unit, existing, ceiling)
+  const slot = same ? unit : { ...placed, x: unit.x, y: unit.y, rotation: unit.rotation }
+  if (unit.hinge && hingeOf(placed)) slot.hinge = unit.hinge
   const sized = fit(product, slot)
   const forward = (sized.depth - unit.depth) / 2, angle = (unit.rotation * Math.PI) / 180
   return { ...sized, x: Math.round(unit.x - forward * Math.sin(angle)), y: Math.round(unit.y + forward * Math.cos(angle)) }

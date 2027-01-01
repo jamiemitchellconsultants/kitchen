@@ -32,7 +32,7 @@ Open <http://localhost:8080>. Choose a room, then an option.
 
 - **Add** a unit from the list on the left, then drag it on the plan. Units snap to walls and to each
   other. Hold Alt to place one freely, or use the arrow keys to move it 10 mm (100 mm with Shift).
-- **Select** a unit on the plan or in 3D to change its size and position. On the plan,
+- **Select** a unit on the plan or in 3D to change its size, position and hinge side. On the plan,
   click again to select what is underneath, such as an oven under a hob. To fit a sink or hob into a
   unit, select the unit first.
 - **Copy option** gives you a variation to change. **Compare with** shows two options side by side, with

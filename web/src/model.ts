@@ -24,6 +24,9 @@ export type UnitModel =
   | 'doors' | 'drawers' | 'worktop' | 'sink' | 'hob' | 'hobInduction' | 'hobTwoBurner' | 'hobWok' | 'hobMixed' | 'oven' | 'cooker' | 'hood'
   | 'fridgeFreezer' | 'fridgeFreezerSteel' | 'dishwasher' | 'washer' | 'boiler' | 'table' | 'chair'
 
+/** The side a door is hinged as you face it. `both` is a pair that opens from the middle. */
+export type Hinge = 'left' | 'right' | 'both'
+
 export type Placement = {
   kind: UnitKind
   label: string
@@ -35,6 +38,7 @@ export type Placement = {
   elevation: number
   rotation: number
   model?: UnitModel
+  hinge?: Hinge
   /** The real product chosen, as it was when chosen. */
   product?: { name: string; price?: number; url?: string }
 }
@@ -81,6 +85,14 @@ export const defaultFinishes: Finishes = {
 
 export const modelOf = (p: Placement): UnitModel =>
   p.model ?? (p.kind === 'worktop' ? 'worktop' : 'doors')
+
+/** How a unit's doors are hinged, or null if it has none that can be either way round. */
+export function hingeOf(p: Placement): Hinge | null {
+  const model = modelOf(p)
+  if (model === 'fridgeFreezer' || model === 'fridgeFreezerSteel') return p.hinge ?? 'left'
+  if (model !== 'doors' && model !== 'boiler') return null
+  return p.hinge ?? (p.width > 650 ? 'both' : 'left')
+}
 
 /** Units that stand on the floor and have a worktop drawn on them. */
 export const hasWorktop = (p: Placement) =>

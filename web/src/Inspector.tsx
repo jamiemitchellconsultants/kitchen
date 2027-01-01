@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { money, shopOf } from './products'
-import { defaultFinishes, type DesignOption, type Finishes, type Placement } from './model'
+import { defaultFinishes, hingeOf, type DesignOption, type Finishes, type Hinge, type Placement } from './model'
 
 /** A number that takes effect as you type, and goes back to the last good value if you leave it unfinished. */
 function NumberField({ label, value, min, max = 50000, onChange }: {
@@ -42,6 +42,7 @@ export function NameField({ value, onChange }: { value: string; onChange: (value
 export function UnitEditor({ unit, locked, onChange, onCopy, onDelete }: {
   unit: Placement; locked: boolean; onChange: (unit: Placement) => void; onCopy: () => void; onDelete: () => void
 }) {
+  const hinge = hingeOf(unit)
   const number = (key: 'width' | 'depth' | 'height' | 'x' | 'y' | 'elevation', label: string, min: number) => (
     <NumberField label={label} value={unit[key]} min={min} onChange={n => onChange({ ...unit, [key]: Math.round(n) })} />
   )
@@ -64,6 +65,16 @@ export function UnitEditor({ unit, locked, onChange, onCopy, onDelete }: {
           {number('elevation', 'Above floor', 0)}
           {number('x', 'Centre X', -50000)}
           {number('y', 'Centre Y', -50000)}
+          {hinge && (
+            <label>
+              Hinged on
+              <select value={hinge} onChange={e => onChange({ ...unit, hinge: e.target.value as Hinge })}>
+                <option value="left">Left</option>
+                <option value="right">Right</option>
+                {(hinge === 'both' || unit.kind !== 'appliance') && <option value="both">Both, in a pair</option>}
+              </select>
+            </label>
+          )}
         </div>
         <div className="buttons">
           <button onClick={() => onChange({ ...unit, rotation: (unit.rotation + 90) % 360 })}>Turn 90°</button>

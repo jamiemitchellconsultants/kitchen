@@ -14,6 +14,9 @@ public enum UnitModel
     FridgeFreezer, FridgeFreezerSteel, Dishwasher, Washer, Boiler, Table, Chair,
 }
 
+/// <summary>Which side a door is hinged as you face it. Both is a pair that opens from the middle.</summary>
+public enum Hinge { Left, Right, Both }
+
 public enum WorktopFinish { Oak, Walnut, White, Grey, Black, PaleStone }
 public enum FloorFinish { StoneTile, DarkTile, Oak, Walnut }
 public enum SplashbackFinish { None, MetroTile, Worktop }
@@ -38,13 +41,13 @@ public record Room(
 /// <summary>
 /// A cabinet or appliance in the room. X and Y are the centre of its footprint and Elevation is the
 /// height of its underside. At rotation 0 its back faces -Y; rotation is anticlockwise in degrees.
-/// Without a Model, it is drawn as the plainest unit of its kind.
+/// Without a Model, it is drawn as the plainest unit of its kind. Hinge only matters for things with doors.
 /// </summary>
 public record Placement(
     UnitKind Kind, string Label,
     int Width, int Depth, int Height,
     int X, int Y, int Elevation, double Rotation,
-    UnitModel? Model = null, ChosenProduct? Product = null);
+    UnitModel? Model = null, ChosenProduct? Product = null, Hinge? Hinge = null);
 
 /// <summary>The real product chosen for a placement, as it was when chosen. The price is in pounds.</summary>
 public record ChosenProduct(string Name, decimal? Price = null, string? Url = null);
