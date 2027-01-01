@@ -91,3 +91,8 @@ public record ReadRequest(string? Url = null, string? Text = null);
 public record StoredRoom(Guid Id, DateTime UpdatedAt, Room Room);
 public record StoredOption(Guid Id, Guid RoomId, DateTime UpdatedAt, DesignOption Option);
 public record CopyRequest(string Name);
+
+public enum NoteSection { Notes, Drawings, Pictures, Photos, Baselines }
+
+/// <summary>A file kept with the kitchen, such as a page of notes or a photo. Its content is fetched by its name.</summary>
+public record StoredNote(string Name, DateTime UpdatedAt, string Title, NoteSection Section, bool OutOfDate, int Size);

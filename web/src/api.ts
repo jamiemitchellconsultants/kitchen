@@ -1,3 +1,4 @@
+import type { Note } from './notes'
 import type { DesignOption, Product, ProductDetails, Room, StoredOption, StoredProduct, StoredRoom } from './model'
 
 async function request<T>(method: string, path: string, body?: unknown, keepalive = false): Promise<T> {
@@ -24,6 +25,7 @@ export const api = {
     request<StoredOption>('PUT', `options/${id}`, option, keepalive),
   copyOption: (id: string, name: string) => request<StoredOption>('POST', `options/${id}/copy`, { name }),
   deleteOption: (id: string) => request<void>('DELETE', `options/${id}`),
+  notes: () => request<Note[]>('GET', 'notes'),
   products: () => request<StoredProduct[]>('GET', 'products'),
   readProduct: (from: { url: string } | { text: string }) => request<ProductDetails>('POST', 'products/read', from),
   addProduct: (product: Product) => request<StoredProduct>('POST', 'products', product),

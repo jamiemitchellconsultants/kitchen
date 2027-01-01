@@ -6,6 +6,7 @@ import { figuresFor, findProblems, priceOf } from './checks'
 import { clearZone, footprint, outsideBy, overlapDepth, unitsAt, wallsOf } from './geometry'
 import { defaultFinishes, frontsOf, hingeOf, type DesignOption, type Placement, type Product, type Room } from './model'
 import { mistAt } from './mist'
+import { bySection, linkTo, noteInAddress, type Note } from './notes'
 import { guessItem, money, placeProduct, replaceWith } from './products'
 import { snap } from './snap'
 import { areaOf, aroundCircles, circlesIn, roundedCorners, roundedFront, type Circle } from './cutout'
@@ -519,6 +520,34 @@ describe('splashback', () => {
 
   it('ignores a hood that is not over the worktop or not on the wall', () => {
     expect(panels(plain, unit(), { ...hood, x: 2500 }, { ...hood, y: 1500 })).toEqual([[0, 700, 1300, 910, 1310]])
+  })
+})
+
+describe('notes', () => {
+  const note = (name: string, section: Note['section'], title = name): Note =>
+    ({ name, section, title, outOfDate: false, size: 1, updatedAt: '2027-01-01T00:00:00Z' })
+
+  it('are listed by section, leaving out empty ones', () => {
+    const found = bySection([note('b.jpg', 'photos', 'Sink'), note('a.md', 'notes'), note('c.jpg', 'photos', 'Hood')])
+    expect(found.map(s => [s.title, s.notes.map(n => n.title)])).toEqual([['Notes', ['a.md']], ['Photos', ['Hood', 'Sink']]])
+  })
+
+  it('put the newest baseline first, counting 10 as more than 9', () => {
+    const found = bySection(['Version 9', 'Version 10', 'Version 1'].map(t => note(`${t}.json`, 'baselines', t)))
+    expect(found[0].notes.map(n => n.title)).toEqual(['Version 10', 'Version 9', 'Version 1'])
+  })
+
+  it('have an address of their own, so that the back button works', () => {
+    expect(noteInAddress('')).toBeUndefined()
+    expect(noteInAddress('#notes')).toBeNull()
+    expect(noteInAddress('#notes/corner-e.png')).toBe('corner-e.png')
+  })
+
+  it('link to each other by name, and open other sites in a new tab', () => {
+    const all = [note('corner-e.png', 'drawings')]
+    expect(linkTo('corner-e.png', all)).toEqual({ href: '#notes/corner-e.png' })
+    expect(linkTo('https://example.com/a.png', all)).toEqual({ href: 'https://example.com/a.png', target: '_blank', rel: 'noreferrer' })
+    expect(linkTo('missing.png', all)).toEqual({})
   })
 })
 

@@ -1,14 +1,23 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { api } from './api'
 import { catalogue, makePlacement } from './catalogue'
 import { figuresFor, findProblems, priceOf } from './checks'
 import { FinishesEditor, NameField, UnitEditor } from './Inspector'
 import { isInset, type DesignOption, type KitchenFile, type Placement, type Product, type StoredRoom } from './model'
+import { noteAddress, noteInAddress } from './notes'
 import { PlanView } from './PlanView'
 import { ProductPanel } from './ProductPanel'
 import { money, placeProduct, replaceWith } from './products'
 import { useOptions } from './useOptions'
 import { CameraLink, View3D, type View3DHandle, type Viewpoint } from './View3D'
+
+/** Loaded when first opened, as reading formatted text takes a lot of code. */
+const NotesView = lazy(() => import('./NotesView'))
+
+const watchAddress = (changed: () => void) => {
+  window.addEventListener('hashchange', changed)
+  return () => window.removeEventListener('hashchange', changed)
+}
 
 const metres = (mm: number) => `${(mm / 1000).toFixed(1)} m`
 
@@ -85,6 +94,8 @@ function Planner({ stored, onError, children }: { stored: StoredRoom; onError: (
   const [hideWallUnits, setHideWallUnits] = useState(false)
   const [link] = useState(() => new CameraLink())
   const view = useRef<View3DHandle>(null)
+  const note = noteInAddress(useSyncExternalStore(watchAddress, () => window.location.hash))
+  const reading = note !== undefined
   const lastEdit = useRef('')
 
   const current = options?.find(o => o.id === chosen) ?? options?.[0] ?? null
@@ -139,6 +150,7 @@ function Planner({ stored, onError, children }: { stored: StoredRoom; onError: (
 
   useEffect(() => {
     const keys = (e: KeyboardEvent) => {
+      if (reading) return
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) return
       if ((e.metaKey || e.ctrlKey) && e.key === 'z' && current) { e.preventDefault(); undo(current.id); setSelected(null); lastEdit.current = '' }
       if (e.key === 'Delete' || e.key === 'Backspace') deleteUnit()
@@ -156,8 +168,10 @@ function Planner({ stored, onError, children }: { stored: StoredRoom; onError: (
         <h1>Kitchen planner</h1>
         {children}
         <button onClick={exportFile} disabled={!options}>Export</button>
+        <a className="button" href={reading ? '#' : noteAddress()}>{reading ? 'Back to the plan' : 'Notes'}</a>
         <span className="status" role="status">{unsaved ? 'Saving…' : 'Saved'}</span>
       </header>
+      {reading ? <Suspense fallback={<main className="empty" />}><NotesView chosen={note} onError={onError} /></Suspense> : <>
       <nav aria-label="Options">
         {options?.map(o => (
           <button key={o.id} className="tab" aria-current={o.id === current?.id} onClick={() => choose(o.id)}>
@@ -261,6 +275,7 @@ function Planner({ stored, onError, children }: { stored: StoredRoom; onError: (
           </aside>
         </div>
       )}
+      </>}
     </>
   )
 }
