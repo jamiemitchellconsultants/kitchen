@@ -9,7 +9,9 @@ public sealed class Store(NpgsqlDataSource db, JsonSerializerOptions json)
 {
     public async Task CreateTables()
     {
+        // Copies that start together take turns, because "if not exists" can still collide on an empty database.
         await using var command = db.CreateCommand("""
+            select pg_advisory_xact_lock(5459487);
             create table if not exists rooms (
                 id uuid primary key,
                 updated_at timestamptz not null default now(),
@@ -23,6 +25,13 @@ public sealed class Store(NpgsqlDataSource db, JsonSerializerOptions json)
                 id uuid primary key,
                 updated_at timestamptz not null default now(),
                 document jsonb not null);
+            create table if not exists notes (
+                name text primary key,
+                updated_at timestamptz not null default now(),
+                title text not null,
+                section text not null,
+                out_of_date boolean not null,
+                content bytea not null);
             create index if not exists options_room_id on options(room_id);
             """);
         await command.ExecuteNonQueryAsync();
@@ -92,6 +101,24 @@ public sealed class Store(NpgsqlDataSource db, JsonSerializerOptions json)
 
     public Task<bool> DeleteProduct(Guid id) => Delete("delete from products where id = $1", id);
 
+    private const string NoteColumns = "name, updated_at, title, section, out_of_date, length(content)";
+
+    public Task<List<StoredNote>> Notes() => Query($"select {NoteColumns} from notes order by name", ReadNote);
+
+    public Task<NoteFile?> Note(string name) =>
+        One("select content, updated_at from notes where name = $1",
+            r => new NoteFile(r.GetFieldValue<byte[]>(0), r.GetDateTime(1)), Text(name));
+
+    public async Task<StoredNote> SaveNote(string name, string title, NoteSection section, bool outOfDate, byte[] content) =>
+        (await One($"""
+            insert into notes (name, title, section, out_of_date, content) values ($1, $2, $3, $4, $5)
+            on conflict (name) do update set title = $2, section = $3, out_of_date = $4, content = $5, updated_at = now()
+            returning {NoteColumns}
+            """, ReadNote, Text(name), Text(title), Text(section.ToString()), new() { Value = outOfDate }, new() { Value = content }))!;
+
+    public async Task<bool> DeleteNote(string name) =>
+        await One("delete from notes where name = $1 returning name", r => r.GetString(0), Text(name)) is not null;
+
     private async Task<List<T>> Query<T>(string sql, Func<NpgsqlDataReader, T> read, params NpgsqlParameter[] parameters)
     {
         await using var command = db.CreateCommand(sql);
@@ -113,6 +140,7 @@ public sealed class Store(NpgsqlDataSource db, JsonSerializerOptions json)
     }
 
     private static NpgsqlParameter Id(Guid id) => new() { Value = id };
+    private static NpgsqlParameter Text(string value) => new() { Value = value };
 
     private NpgsqlParameter Document<T>(T value) =>
         new() { Value = JsonSerializer.Serialize(value, json), NpgsqlDbType = NpgsqlDbType.Jsonb };
@@ -123,6 +151,11 @@ public sealed class Store(NpgsqlDataSource db, JsonSerializerOptions json)
     private StoredProduct ReadProduct(NpgsqlDataReader r) =>
         new(r.GetGuid(0), r.GetDateTime(1), JsonSerializer.Deserialize<Product>(r.GetString(2), json)!);
 
+    private static StoredNote ReadNote(NpgsqlDataReader r) =>
+        new(r.GetString(0), r.GetDateTime(1), r.GetString(2), Enum.Parse<NoteSection>(r.GetString(3)), r.GetBoolean(4), r.GetInt32(5));
+
     private StoredOption ReadOption(NpgsqlDataReader r) =>
         new(r.GetGuid(0), r.GetGuid(1), r.GetDateTime(2), JsonSerializer.Deserialize<DesignOption>(r.GetString(3), json)!);
 }
+
+public record NoteFile(byte[] Content, DateTime UpdatedAt);

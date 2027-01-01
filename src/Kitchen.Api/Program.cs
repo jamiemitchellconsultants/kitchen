@@ -119,6 +119,8 @@ products.MapPost("/read", async (ReadRequest request, PageFetcher pages, Cancell
     }
 }).Produces<ProductDetails>();
 
+app.MapNotes();
+
 app.Run();
 
 static IResult Found<T>(T? value) where T : class => value is null ? Results.NotFound() : Results.Ok(value);

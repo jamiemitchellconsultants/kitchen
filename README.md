@@ -56,6 +56,19 @@ copy everything on it, and paste it into **Page text**. The planner reads the si
 A product gives a unit its size, price and link. The pictures still show generic doors, handles and appliances.
 Prices are as they were when you chose the product.
 
+### Keep notes with it
+
+**Notes** opens an index of the notes, drawings and photos kept with the kitchen. They are stored in the
+database with the rooms, so one backup covers both. The planner shows them but can't change them. Add or replace
+one through the API, which takes Markdown, PNG, JPEG, PDF and JSON files of up to 20 MB:
+
+```bash
+curl --upload-file hob.jpg "http://localhost:8080/api/notes/hob.jpg?title=The%20hob&section=photos"
+```
+
+`section` is `notes`, `drawings`, `pictures`, `photos` or `baselines`. Add `&outOfDate=true` to mark one as old.
+A Markdown note can link to another by its name, such as `[The hob](hob.jpg)`.
+
 ## Rooms and options
 
 A **room** is the measured space. A **design option** is one possible layout for it. A room can have
@@ -71,6 +84,8 @@ original. [docs/room-format.md](docs/room-format.md) defines both.
 | `POST /api/options/{id}/copy` | Copy an option under a new name |
 | `GET`, `POST /api/products` | List or add products |
 | `PUT`, `DELETE /api/products/{id}` | Change or remove a product |
+| `GET /api/notes` | List the notes, drawings and photos, without their content |
+| `GET`, `PUT`, `DELETE /api/notes/{name}` | Read, add or replace, or remove one |
 | `POST /api/products/read` | Read the details from a link to a product, or from a page's text, without saving |
 
 ## Scan your kitchen
