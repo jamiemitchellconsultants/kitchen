@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import { hingeOf, modelOf, WORKTOP_THICKNESS, type Placement } from '../model'
+import { aroundCircles, cut, type Circle } from '../cutout'
 import { bowlOf, drainerOf, type Hole } from '../sink'
 import { REPEAT, type Materials } from './materials'
 
@@ -46,6 +47,13 @@ class Builder {
     const mesh = this.add(new THREE.TorusGeometry(radius / 1000, thickness / 1000, 12, 48), material, ...at)
     if (axis === 'up') mesh.rotation.x = Math.PI / 2
     return mesh
+  }
+
+  /** A flat piece of any shape, given by its corners. */
+  slab(points: [number, number][], h: Range, material: THREE.Material) {
+    const shape = new THREE.Shape(points.map(([s, d]) => new THREE.Vector2(s / 1000, d / 1000)))
+    const geometry = new THREE.ExtrudeGeometry(shape, { depth: (h[1] - h[0]) / 1000, bevelEnabled: false }).rotateX(-Math.PI / 2)
+    return this.add(geometry, material, 0, 0, h[0])
   }
 
   /** The top of a carved drainer: grooves that run along to its left end and get deeper on the way. */
@@ -139,24 +147,13 @@ function worldTexture(mesh: THREE.Mesh, p: Placement, repeat: number) {
   mesh.geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
 }
 
-/** Cuts a rectangle out of another, leaving up to four. */
-function cut(rect: Hole, hole: Hole): Hole[] {
-  const s: Range = [Math.max(rect.s[0], hole.s[0]), Math.min(rect.s[1], hole.s[1])]
-  const d: Range = [Math.max(rect.d[0], hole.d[0]), Math.min(rect.d[1], hole.d[1])]
-  if (s[0] >= s[1] || d[0] >= d[1]) return [rect]
-  return [
-    { s: [rect.s[0], s[0]] as Range, d: rect.d }, { s: [s[1], rect.s[1]] as Range, d: rect.d },
-    { s, d: [rect.d[0], d[0]] as Range }, { s, d: [d[1], rect.d[1]] as Range },
-  ].filter(r => r.s[1] - r.s[0] > 0.5 && r.d[1] - r.d[0] > 0.5)
-}
-
 /**
- * Draws one placement. `holes` are sink bowls to cut through it, `carved` are drainers to
+ * Draws one placement. `holes` are sink bowls and `circles` round holes to cut through it, `carved` are drainers to
  * leave out of its worktop because the sink draws them, and `neighbours` are units whose
  * own worktops its front edge must not run into, all in its own measurements. `ownTop` adds a worktop to it,
  * and `drop` is how far it is down to what is beneath.
  */
-export function buildUnit(p: Placement, m: Materials, holes: Hole[], carved: Hole[], neighbours: Hole[], ownTop: boolean, drop: number): THREE.Group {
+export function buildUnit(p: Placement, m: Materials, holes: Hole[], circles: Circle[], carved: Hole[], neighbours: Hole[], ownTop: boolean, drop: number): THREE.Group {
   const b = new Builder(p)
   const { width: w, depth: d, height: h } = p
   const model = modelOf(p)
@@ -166,8 +163,9 @@ export function buildUnit(p: Placement, m: Materials, holes: Hole[], carved: Hol
     const without = (piece: Hole, cuts: Hole[]) => cuts.reduce((left, c) => left.flatMap(l => cut(l, c)), [piece])
     const edge: Hole[] = overhang ? without({ s: all, d: [d, d + overhang] }, neighbours) : []
     for (const piece of [{ s: all, d: [0, d] as Range }, ...edge].flatMap(piece => without(piece, [...holes, ...carved]))) {
-      const mesh = b.box(piece.s, piece.d, [from, from + thickness], m.worktop)
-      if (mesh) worldTexture(mesh, p, REPEAT.wood)
+      const { rects, shapes } = aroundCircles(piece, circles), up: Range = [from, from + thickness]
+      for (const mesh of [...rects.map(r => b.box(r.s, r.d, up, m.worktop)), ...shapes.map(s => b.slab(s, up, m.worktop))])
+        if (mesh) worldTexture(mesh, p, REPEAT.wood)
     }
   }
   const body = (bottom: number) => {

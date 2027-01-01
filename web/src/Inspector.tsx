@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { money, shopOf } from './products'
-import { defaultFinishes, hingeOf, type DesignOption, type Finishes, type Hinge, type Placement } from './model'
+import { defaultFinishes, hingeOf, modelOf, type DesignOption, type Finishes, type Hinge, type Placement } from './model'
 
 /** A number that takes effect as you type, and goes back to the last good value if you leave it unfinished. */
 function NumberField({ label, value, min, max = 50000, onChange }: {
@@ -65,6 +65,9 @@ export function UnitEditor({ unit, locked, onChange, onCopy, onDelete }: {
           {number('elevation', 'Above floor', 0)}
           {number('x', 'Centre X', -50000)}
           {number('y', 'Centre Y', -50000)}
+          {modelOf(unit) === 'cutOut' && (
+            <NumberField label="Rounding" value={unit.rounding ?? 0} min={0} onChange={n => onChange({ ...unit, rounding: Math.round(n) || undefined })} />
+          )}
           {hinge && (
             <label>
               Hinged on

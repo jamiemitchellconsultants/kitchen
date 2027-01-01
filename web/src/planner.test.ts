@@ -8,6 +8,7 @@ import { defaultFinishes, frontsOf, hingeOf, type DesignOption, type Placement, 
 import { mistAt } from './mist'
 import { guessItem, money, placeProduct, replaceWith } from './products'
 import { snap } from './snap'
+import { areaOf, aroundCircles, circlesIn, roundedCorners, type Circle } from './cutout'
 import { dropBelow, needsWorktop } from './worktops'
 import { bowlOf, drainerOf } from './sink'
 import { splashbackPanels } from './splashback'
@@ -300,6 +301,84 @@ describe('products', () => {
     expect(priceOf(ps)).toEqual({ price: 0.3, unpriced: 2 })
     expect(money(1234.5)).toBe('£1,234.50')
     expect(money(82)).toBe('£82')
+  })
+})
+
+describe('round cut-outs', () => {
+  const slab = { s: [0, 1000] as [number, number], d: [0, 600] as [number, number] }
+  const left = (...circles: Circle[]) => areaOf(aroundCircles(slab, circles))
+  const disc = Math.PI * 150 ** 2
+
+  it('leave the worktop whole when they miss it', () => {
+    expect(aroundCircles(slab, [{ s: 2000, d: 300, r: 150 }])).toEqual({ rects: [slab], shapes: [] })
+  })
+
+  it('take a whole circle out of the middle', () => {
+    expect(600_000 - left({ s: 500, d: 300, r: 150 })).toBeCloseTo(disc, -3)
+  })
+
+  it('take only the part that is on the worktop, at an edge or a corner', () => {
+    expect(600_000 - left({ s: 500, d: 600, r: 150 })).toBeCloseTo(disc / 2, -3)
+    expect(600_000 - left({ s: 1000, d: 600, r: 150 })).toBeCloseTo(disc / 4, -3)
+    // A slice under a chord 100 from the centre stays.
+    const slice = 150 ** 2 * Math.acos(100 / 150) - 100 * Math.sqrt(150 ** 2 - 100 ** 2)
+    expect(600_000 - left({ s: 500, d: 500, r: 150 })).toBeCloseTo(disc - slice, -3)
+  })
+
+  it('keep every edge of the cut on the circle or the worktop', () => {
+    const { shapes } = aroundCircles(slab, [{ s: 500, d: 500, r: 150 }])
+    expect(shapes.length).toBeGreaterThan(0)
+    for (const [s, d] of shapes.flat()) {
+      const out = Math.hypot(s - 500, d - 500)
+      expect(out).toBeGreaterThan(149.9)
+      expect(s >= 350 && s <= 650 && d >= 350 && d <= 600).toBe(true)
+    }
+  })
+
+  const top = unit({ kind: 'worktop', model: 'worktop', width: 2000, x: 2000, elevation: 870, height: 40 })
+  const hole = add('Round cut-out', 300, [unit()])
+
+  // Two worktops that meet in an L, with their inside corner at (2000, 600).
+  const along = { ...top, x: 1000 }, across = { ...top, width: 1400, depth: 600, x: 2300, y: 700, rotation: 90 }
+  const bite = { ...hole, x: 2000, y: 500, rounding: 50 }
+
+  it('round off where the circle meets an outside edge, but not where two worktops join', () => {
+    const corners = roundedCorners(bite, [along, across, bite])
+    expect(corners).toHaveLength(2)
+    const nearest = (x: number, y: number) => Math.min(...corners.flat().map(c => Math.hypot(c.x - x, c.y - y)))
+    const reach = Math.sqrt(200 ** 2 - 50 ** 2)
+    // The rounding starts on each straight edge, and meets the circle a quarter of the way back.
+    expect(nearest(2000 - reach, 600)).toBeLessThan(0.01)
+    expect(nearest(2000, 500 + reach)).toBeLessThan(0.01)
+    expect(nearest(2000 - reach * 0.75, 500 + 50 * 0.75)).toBeLessThan(0.01)
+  })
+
+  it('take the rounded corners out of the worktop too', () => {
+    const removed = (rounding?: number) => {
+      const q = { ...hole, x: 2000, y: 600, rounding }
+      return 1_200_000 - areaOf(aroundCircles({ s: [0, 2000], d: [0, 600] }, circlesIn(top, [top, q])))
+    }
+    // Between the edge, the circle and the 50 radius, when the centre is on the edge.
+    const turn = Math.asin(50 / 200), sliver = (Math.sqrt(200 ** 2 - 50 ** 2) * 50 - 150 ** 2 * turn - 50 ** 2 * (Math.PI / 2 - turn)) / 2
+    expect(removed(50) - removed()).toBeCloseTo(2 * sliver, -1)
+  })
+
+  it('go through the worktop and stay where they are put', () => {
+    expect([hole.width, hole.depth, hole.elevation, hole.elevation + hole.height]).toEqual([300, 300, 870, 910])
+    expect(snap(room, hole, 1204, 333, [top])).toEqual({ ...hole, x: 1200, y: 330 })
+  })
+
+  it('belong in a worktop, and clash with a sink', () => {
+    expect(messages(room, top, { ...hole, x: 2000, y: 500 })).toEqual([])
+    expect(messages(room, top, { ...hole, x: 2000, y: 2000 })).toEqual(["Round cut-out isn't over a base unit or worktop."])
+    const sink = { ...add('Undermounted sink', 900, [unit()]), x: 2000, y: 300 }
+    expect(messages(room, top, sink, { ...hole, x: 2000, y: 500 })).toEqual(['Round cut-out overlaps Undermounted sink.'])
+  })
+
+  it('come off the clear worktop, and need no price', () => {
+    const whole = figuresFor(room, [top]), cut = figuresFor(room, [top, { ...hole, x: 2000, y: 600 }])
+    expect(whole.worktop - cut.worktop).toBeCloseTo(disc / 2 / 1e6, 3)
+    expect(cut.unpriced).toBe(whole.unpriced)
   })
 })
 

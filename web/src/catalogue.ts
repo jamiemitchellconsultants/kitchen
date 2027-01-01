@@ -25,6 +25,7 @@ export const catalogue: Item[] = [
   { name: 'Two-burner gas hob', kind: 'appliance', model: 'hobTwoBurner', widths: [300], depth: 520, height: 50, place: 'inset' },
   { name: 'Wok burner', kind: 'appliance', model: 'hobWok', widths: [300], depth: 520, height: 50, place: 'inset' },
   { name: 'Gas and induction hob', kind: 'appliance', model: 'hobMixed', widths: [900], depth: 510, height: 50, place: 'inset' },
+  { name: 'Round cut-out', kind: 'appliance', model: 'cutOut', widths: [300, 200, 400], depth: 300, height: WORKTOP_THICKNESS, place: 'inset' },
   { name: 'Oven', kind: 'appliance', model: 'oven', widths: [600], depth: 600, height: 870, place: 'floor' },
   { name: 'Hood', kind: 'appliance', model: 'hood', widths: [600, 700, 900], depth: 480, height: 700, place: { above: 750 } },
   { name: 'Box hood', kind: 'appliance', model: 'hoodBox', widths: [600, 900], depth: 500, height: 700, place: { above: 750 } },
@@ -52,9 +53,9 @@ export function makePlacement(item: Item, width: number, at: { x: number; y: num
   const height = isHood(item.model) ? Math.max(300, ceiling - top - 750)
     : sitsUnder ? top - WORKTOP_THICKNESS : item.model === 'cooker' ? top : item.height
   const elevation = item.place === 'floor' ? 0
-    : item.place === 'inset' ? (item.model === 'sink' ? top + 5 - height : item.model === 'sinkUndermount' ? top - height : top) : top + item.place.above
+    : item.place === 'inset' ? (item.model === 'sink' ? top + 5 - height : item.model === 'sinkUndermount' || item.model === 'cutOut' ? top - height : top) : top + item.place.above
   return {
     kind: item.kind, model: item.model, label: item.kind === 'appliance' ? item.name : `${item.name} ${width}`,
-    width, depth: item.depth, height, x: Math.round(at.x), y: Math.round(at.y), elevation, rotation: 0,
+    width, depth: item.model === 'cutOut' ? width : item.depth, height, x: Math.round(at.x), y: Math.round(at.y), elevation, rotation: 0,
   }
 }

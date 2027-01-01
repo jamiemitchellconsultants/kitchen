@@ -79,8 +79,10 @@ label.wide { margin-bottom: 8px; }
 .plan [class*=' sink'] rect, .plan [class*=' hob'] rect { fill: #c6d3da; }
 .plan .table rect, .plan .chair rect { fill: #e8dccd; }
 .plan .high rect { fill: rgb(150 180 205 / 0.35); stroke-dasharray: 40 25; }
-.plan .problem rect { fill: #f8d3cf; stroke: var(--bad); }
-.plan .selected rect { stroke: var(--accent); stroke-width: 22; }
+.plan .gone { fill: #f6f5f1; stroke: #59646b; stroke-width: 6; pointer-events: none; }
+.plan .cutOut circle { fill: #f6f5f1; stroke: #59646b; stroke-width: 10; stroke-dasharray: 40 25; }
+.plan .problem rect, .plan .problem circle { fill: #f8d3cf; stroke: var(--bad); }
+.plan .selected rect, .plan .selected circle { stroke: var(--accent); stroke-width: 22; }
 
 .comparison { border-collapse: collapse; background: var(--panel); border-top: 1px solid var(--line); flex: 0 1 auto; overflow-y: auto; }
 .comparison th, .comparison td { padding: 6px 12px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
