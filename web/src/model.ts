@@ -8,6 +8,8 @@ export type Opening = {
   width: number
   height: number
   sill: number
+  /** The side a door is hinged, seen from inside the room. */
+  hinge?: 'left' | 'right'
 }
 export type ServicePoint = { kind: string; x: number; y: number; height: number }
 export type Room = {

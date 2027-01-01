@@ -10,7 +10,7 @@
   ],
   "openings": [
     { "kind": "window", "wall": 0, "offset": 1500, "width": 1200, "height": 1050, "sill": 1050 },
-    { "kind": "door", "wall": 2, "offset": 2500, "width": 838, "height": 1981, "sill": 0 }
+    { "kind": "door", "wall": 2, "offset": 2500, "width": 838, "height": 1981, "sill": 0, "hinge": "left" }
   ],
   "services": [
     { "kind": "water", "x": 2100, "y": 0, "height": 400 },

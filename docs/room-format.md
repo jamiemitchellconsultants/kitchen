@@ -29,7 +29,9 @@ corner 0 ──── wall 0 ──── corner 1       └─→ X
 | `services` | Where water, waste, gas, electricity, extraction, a boiler or a radiator is |
 
 An opening's `offset` is the distance along its wall from the wall's first corner to the near edge of
-the opening. Its `sill` is the height of its bottom edge, so a door has a sill of 0.
+the opening. Its `sill` is the height of its bottom edge, so a door has a sill of 0. Doors open into the room.
+A door can have a `hinge`, `left` or `right`, which is its side seen from inside the room. Without it, the planner keeps
+clear the whole square that the door could swing through.
 
 ## Design option
 

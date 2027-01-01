@@ -26,8 +26,12 @@ public enum Handles { Bar, None }
 /// <summary>A point on the floor, seen from above.</summary>
 public record Corner(int X, int Y);
 
-/// <summary>A hole in a wall. Wall n runs from corner n to the next corner.</summary>
-public record Opening(OpeningKind Kind, int Wall, int Offset, int Width, int Height, int Sill);
+/// <summary>Which side a door is hinged, seen from inside the room. Doors open into the room.</summary>
+public enum DoorHinge { Left, Right }
+
+/// <summary>A hole in a wall. Wall n runs from corner n to the next corner. Hinge only matters for doors.</summary>
+public record Opening(
+    OpeningKind Kind, int Wall, int Offset, int Width, int Height, int Sill, DoorHinge? Hinge = null);
 
 /// <summary>Somewhere a service enters or is fixed in the room.</summary>
 public record ServicePoint(ServiceKind Kind, int X, int Y, int Height);

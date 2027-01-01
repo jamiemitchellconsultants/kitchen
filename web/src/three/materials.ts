@@ -195,7 +195,8 @@ export function makeMaterials(f: Finishes) {
     },
     worktop,
     walls: plain(f.walls, 0.95),
-    ceiling: plain('#f7f6f3', 1),
+    // Satin white. The glow stands in for light bouncing up off the room, which isn't worked out.
+    ceiling: new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.42, emissive: '#ffffff', emissiveIntensity: 0.22 }),
     floor: new THREE.MeshStandardMaterial({ map: floor.map(), roughness: floor.roughness }),
     floorRepeat: floor.repeat,
     splashback: f.splashback === 'none' ? null

@@ -3,7 +3,7 @@ import sampleOptions from '../../samples/options.json'
 import sampleRoom from '../../samples/room.json'
 import { catalogue, makePlacement } from './catalogue'
 import { figuresFor, findProblems, priceOf } from './checks'
-import { footprint, outsideBy, overlapDepth, unitsAt, wallsOf } from './geometry'
+import { clearZone, footprint, outsideBy, overlapDepth, unitsAt, wallsOf } from './geometry'
 import { defaultFinishes, frontsOf, hingeOf, type DesignOption, type Placement, type Product, type Room } from './model'
 import { mistAt } from './mist'
 import { guessItem, money, placeProduct, replaceWith } from './products'
@@ -89,6 +89,33 @@ describe('checks', () => {
     const figures = figuresFor(room, options[0].placements)
     expect(figures.baseStorage).toBe(2000)
     expect(figures.worktop).toBeCloseTo(2.6 * 0.6 - 0.78 * 0.5)
+  })
+})
+
+describe('a door that says which side it is hinged', () => {
+  // Wall 2 runs right to left along the top of the page, so its far end is on the left as you face it.
+  const door = { kind: 'door' as const, wall: 2, offset: 2500, width: 838, height: 1981, sill: 0 }
+  const wall = wallsOf(room)[2], x = (along: number) => wall.start.x - along, y = wall.start.y
+  const has = (hinge: 'left' | 'right' | undefined, px: number, py: number) =>
+    clearZone(wall, { ...door, hinge }).some(p => Math.hypot(p.x - px, p.y - py) < 1)
+
+  it('swings into the room from that side', () => {
+    expect(has('left', x(3338), y - 838)).toBe(true)
+    expect(has('left', x(2500), y - 838)).toBe(false)
+    expect(has('right', x(2500), y - 838)).toBe(true)
+    expect(has('right', x(3338), y - 838)).toBe(false)
+  })
+
+  it('keeps the whole square clear if nobody has said', () => {
+    expect(clearZone(wall, door)).toHaveLength(4)
+  })
+
+  it('leaves room for a unit where it does not swing', () => {
+    const r = { ...room, openings: [{ ...door, hinge: 'left' as const }] }
+    const box = unit({ width: 200, depth: 200, x: x(2610), y: y - 730 })
+    expect(messages(r, box)).toEqual([])
+    expect(messages({ ...room, openings: [door] }, box)).toEqual(['Unit is in the way of the door on wall 2.'])
+    expect(messages(r, { ...box, x: x(3200) })).toEqual(['Unit is in the way of the door on wall 2.'])
   })
 })
 

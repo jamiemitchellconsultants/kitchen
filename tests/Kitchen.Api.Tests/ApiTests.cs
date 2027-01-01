@@ -90,6 +90,21 @@ public class ApiTests(WebApplicationFactory<Program> factory) : IClassFixture<We
         Assert.Contains(field, await response.Content.ReadAsStringAsync(Stop));
     }
 
+    [Theory]
+    [InlineData("left", HttpStatusCode.Created)]
+    [InlineData("right", HttpStatusCode.Created)]
+    [InlineData("top", HttpStatusCode.BadRequest)]
+    public async Task A_room_can_say_which_side_its_door_is_hinged(string hinge, HttpStatusCode expected)
+    {
+        var room = Sample("room.json");
+        room["openings"]![1]!["hinge"] = hinge;
+        var response = await api.PostAsJsonAsync("/api/rooms", room, Stop);
+        Assert.Equal(expected, response.StatusCode);
+        if (expected != HttpStatusCode.Created) return;
+        var saved = await response.Content.ReadFromJsonAsync<JsonNode>(Stop);
+        Assert.True(JsonNode.DeepEquals(room, saved!["room"]));
+    }
+
     [Fact]
     public async Task Options_saved_before_models_and_finishes_existed_still_work()
     {
