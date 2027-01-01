@@ -6,6 +6,7 @@ import { figuresFor, findProblems } from './checks'
 import { footprint, outsideBy, overlapDepth, wallsOf } from './geometry'
 import type { DesignOption, Placement, Room } from './model'
 import { snap } from './snap'
+import { splashbackPanels } from './splashback'
 
 const room = sampleRoom as Room
 const options = sampleOptions as DesignOption[]
@@ -117,5 +118,33 @@ describe('catalogue', () => {
     expect(sink.elevation + sink.height).toBe(922)
     const hood = add('Hood', 600, existing)
     expect([hood.elevation, hood.elevation + hood.height]).toEqual([1667, 2400])
+  })
+})
+
+describe('splashback', () => {
+  const plain = { ...room, openings: [] }
+  const panels = (r: Room, ...ps: Placement[]) => splashbackPanels(r, ps).map(p => [p.wall, p.from, p.to, p.bottom, p.top])
+
+  it('covers the wall behind a run of units once', () => {
+    expect(panels(plain, unit(), unit({ x: 1600 }))).toEqual([[0, 700, 1900, 910, 1310]])
+  })
+
+  it('reaches into a corner where the unit faces the other way', () => {
+    const corner = unit({ x: 3900, y: 300, rotation: 90 })
+    expect(panels(plain, unit({ x: 3300 }), corner)).toEqual([[0, 3000, 4200, 910, 1310], [1, 0, 600, 910, 1310]])
+  })
+
+  it('follows a worktop past the units under it', () => {
+    const worktop = unit({ kind: 'worktop', model: 'worktop', width: 2000, x: 1000, elevation: 870, height: 40 })
+    expect(panels(plain, unit(), worktop)).toEqual([[0, 0, 2000, 910, 1310]])
+  })
+
+  it('leaves the wall behind a worktop with no units bare', () => {
+    expect(panels(plain, unit({ kind: 'worktop', model: 'worktop', elevation: 870, height: 40 }))).toEqual([])
+  })
+
+  it('stops at the sill under a window, and carries on beside it', () => {
+    const window = { kind: 'window' as const, wall: 0, offset: 1000, width: 500, height: 1000, sill: 1000 }
+    expect(panels({ ...room, openings: [window] }, unit({ width: 1000 }))).toEqual([[0, 500, 1000, 910, 1310], [0, 1000, 1500, 910, 975]])
   })
 })
