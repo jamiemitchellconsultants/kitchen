@@ -1,10 +1,9 @@
 import * as THREE from 'three'
-import { shadow, footprint, wallsOf } from '../geometry'
-import { defaultFinishes, hasWorktop, modelOf, WORKTOP_THICKNESS, type DesignOption, type Placement, type Room } from '../model'
+import { wallsOf } from '../geometry'
+import { defaultFinishes, hasWorktop, modelOf, type DesignOption, type Placement, type Room } from '../model'
+import { splashbackPanels } from '../splashback'
 import { disposeMaterials, makeMaterials } from './materials'
-import { bowlOf, buildUnit, type Hole, type Splashback } from './units'
-
-const SPLASHBACK = 400
+import { bowlOf, buildUnit, type Hole } from './units'
 
 export type Built = { group: THREE.Group; wallUnits: THREE.Object3D[]; units: THREE.Object3D[]; dispose: () => void }
 
@@ -34,6 +33,7 @@ export function buildRoom(room: Room, option: DesignOption): Built {
   ceiling.position.y = H
   group.add(ceiling)
 
+  const panels = m.splashback ? splashbackPanels(room, option.placements) : []
   const sky = new THREE.MeshBasicMaterial({ color: '#dcebf7' })
   for (const wall of wallsOf(room)) {
     // Drawn flat with X along the wall and Y up, then stood up facing into the room.
@@ -49,6 +49,7 @@ export function buildRoom(room: Room, option: DesignOption): Built {
       mesh.position.set(-(x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2)
       mesh.castShadow = mesh.receiveShadow = true
       face.add(mesh)
+      return mesh
     }
     for (const o of room.openings.filter(o => o.wall === wall.index)) {
       const [a, b] = [o.offset / 1000, (o.offset + o.width) / 1000]
@@ -75,6 +76,12 @@ export function buildRoom(room: Room, option: DesignOption): Built {
         }
       }
     }
+    for (const p of panels.filter(p => p.wall === wall.index)) {
+      const { geometry, position } = bar(p.from / 1000, p.to / 1000, p.bottom / 1000, p.top / 1000, 0, 0.009, m.splashback!)
+      const at = geometry.getAttribute('position'), uv = geometry.getAttribute('uv')
+      for (let i = 0; i < at.count; i++)
+        uv.setXY(i, (-(at.getX(i) + position.x) * 1000) / m.splashbackRepeat, ((at.getY(i) + position.y) * 1000) / m.splashbackRepeat)
+    }
     const mesh = new THREE.Mesh(new THREE.ShapeGeometry(shape), m.walls)
     mesh.receiveShadow = true
     face.add(mesh)
@@ -82,7 +89,7 @@ export function buildRoom(room: Room, option: DesignOption): Built {
   }
 
   const units = option.placements.map((p, i) => {
-    const unit = buildUnit(p, m, holesIn(p, option.placements), worktopsBeside(p, option.placements), splashbackBehind(room, p))
+    const unit = buildUnit(p, m, holesIn(p, option.placements), worktopsBeside(p, option.placements))
     unit.userData.placement = i
     group.add(unit)
     return unit
@@ -129,23 +136,4 @@ function toRoom(p: Placement, s: number, d: number) {
 function toLocal(p: Placement, at: { x: number; y: number }) {
   const v = turn(at.x - p.x, at.y - p.y, -p.rotation)
   return { s: v.x + p.width / 2, d: v.y + p.depth / 2 }
-}
-
-/** A splashback goes behind worktops that are against a wall, and stops at a window sill. */
-function splashbackBehind(room: Room, p: Placement): Splashback | null {
-  const cooker = modelOf(p) === 'cooker'
-  if (!hasWorktop(p) && !cooker) return null
-  const top = p.elevation + p.height + (cooker ? 0 : WORKTOP_THICKNESS)
-  const wall = wallsOf(room).find(w => {
-    const turned = Math.abs(((w.angle - p.rotation + 540) % 360) - 180)
-    const s = shadow(w, footprint(p))
-    return turned < 5 && Math.abs(s.near) < 40 && s.to > 0 && s.from < w.length
-  })
-  if (!wall) return null
-  const s = shadow(wall, footprint(p))
-  const sills = room.openings
-    .filter(o => o.wall === wall.index && o.offset < s.to - 20 && o.offset + o.width > s.from + 20)
-    .map(o => o.sill - 25 - top)
-  const height = Math.min(SPLASHBACK, room.ceilingHeight - top, ...sills)
-  return height > 10 ? { height } : null
 }
