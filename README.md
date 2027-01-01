@@ -92,3 +92,6 @@ conversion and compiles the app.
 
 Never commit a real room, a photo, a scan or a credential. Git ignores `private/`, `scans/`, `.env`
 and scan and photo file types, and CI fails if one is committed anyway. Rooms in `samples/` are invented.
+
+The one exception is renders. Pictures drawn from the real kitchen can go in `docs/renders/`, as long as
+they show no measurements.
