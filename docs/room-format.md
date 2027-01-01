@@ -43,21 +43,23 @@ An option has a `name`, `notes`, a list of `placements` and, if you like, `finis
 | `x`, `y` | The **centre** of its footprint |
 | `elevation` | Height of its underside, 0 for anything on the floor |
 | `rotation` | From 0 up to, but not including, 360. At 0 its back faces down the page, against wall 0 of the example. |
-| `model` | Optional. What to draw it as: `doors`, `drawers`, `worktop`, `sink`, `hob`, `oven`, `cooker`, `hood`, `fridgeFreezer`, `dishwasher`, `washer`, `boiler`, `table` or `chair` |
+| `model` | Optional. What to draw it as: `doors`, `drawers`, `worktop`, `sink`, `hob`, `hobInduction`, `hobTwoBurner`, `hobWok`, `hobMixed`, `oven`, `cooker`, `hood`, `fridgeFreezer`, `fridgeFreezerSteel`, `dishwasher`, `washer`, `boiler`, `table` or `chair` |
 | `product` | Optional. The real product chosen: its `name`, and if known its `price` in pounds and `url`. It is a copy, so changing your list of products doesn't change a design. |
 
 In a rectangular room drawn as above, units backing onto walls 0, 1, 2 and 3 have rotations 0, 90, 180 and 270.
 
 The planner draws a 40 mm worktop on every base unit and under-counter appliance, so a `height` of 870 gives
 a finished worktop at 910. Use a `worktop` placement only to bridge a gap. A sink or hob is a placement of its
-own, set into whatever is beneath it.
+own, set into whatever is beneath it. `hob` is a steel gas hob with four or more burners. The others are black glass: `hobTwoBurner`
+and `hobWok` are narrow gas modules to put side by side, and `hobMixed` has one gas burner on the left as you face it, then induction.
+`fridgeFreezer` is built in behind doors that match the units, and `fridgeFreezerSteel` is freestanding with no handles.
 
 `finishes` has five fields, all required if it is there:
 
 | Field | Meaning |
 | --- | --- |
 | `doors`, `walls` | Colours, such as `#f2f2ee` |
-| `worktop` | `oak`, `walnut`, `white`, `grey` or `black` |
+| `worktop` | `oak`, `walnut`, `white`, `grey`, `black` or `paleStone` |
 | `floor` | `stoneTile`, `darkTile`, `oak` or `walnut` |
 | `splashback` | `none`, `metroTile` or `worktop` |
 

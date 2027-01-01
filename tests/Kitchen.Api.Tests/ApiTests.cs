@@ -102,6 +102,21 @@ public class ApiTests(WebApplicationFactory<Program> factory) : IClassFixture<We
         Assert.True(JsonNode.DeepEquals(old, saved["option"]));
     }
 
+    [Theory]
+    [InlineData("hobInduction")]
+    [InlineData("hobTwoBurner")]
+    [InlineData("hobWok")]
+    [InlineData("hobMixed")]
+    [InlineData("fridgeFreezerSteel")]
+    public async Task Each_way_to_draw_an_appliance_is_accepted(string model)
+    {
+        var option = Sample("options.json")[0]!;
+        option["placements"]![0]!["model"] = model;
+        var room = await Post("/api/rooms", Sample("room.json"));
+        var saved = await Post($"/api/rooms/{room["id"]}/options", option);
+        Assert.True(JsonNode.DeepEquals(option, saved["option"]));
+    }
+
     [Fact]
     public async Task A_locked_option_can_only_be_unlocked_or_copied()
     {

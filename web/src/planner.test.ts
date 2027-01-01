@@ -71,6 +71,16 @@ describe('checks', () => {
     expect(messages(room, sink)).toEqual(["Sink isn't over a base unit or worktop."])
   })
 
+  it('sets every kind of hob into a worktop', () => {
+    for (const name of ['Hob', 'Induction hob', 'Two-burner gas hob', 'Wok burner', 'Gas and induction hob']) {
+      const item = catalogue.find(i => i.name === name)!
+      const hob = { ...add(name, item.widths[0], [unit()]), x: 1000, y: 305 }
+      expect(messages(room, unit({ width: 1000 }), hob)).toEqual([])
+      expect(messages(room, hob)).toEqual([`${name} isn't over a base unit or worktop.`])
+      expect(snap(room, hob, 2000, 400, [])).toMatchObject({ rotation: 0, y: 305 })
+    }
+  })
+
   it('works out comparison figures', () => {
     const figures = figuresFor(room, options[0].placements)
     expect(figures.baseStorage).toBe(2000)
@@ -146,7 +156,16 @@ describe('products', () => {
     ['Oven housing tall unit', 'Tall larder'],
     ['Wall cabinet with 2 doors', 'Wall unit'],
     ['Range cooker with gas hob', 'Cooker'],
+    ['Dual fuel range cooker', 'Cooker'],
+    ['60cm gas hob with wok burner', 'Hob'],
+    ['30cm domino flex induction hob', 'Induction hob'],
+    ['30cm domino gas hob', 'Two-burner gas hob'],
+    ['30cm domino gas wok hob', 'Wok burner'],
+    ['90cm mixed fuel hob', 'Gas and induction hob'],
+    ['Gas & induction hob, 90cm', 'Gas and induction hob'],
     ['Integrated 50/50 fridge freezer', 'Fridge freezer'],
+    ['50/50 fridge freezer, stainless steel', 'Steel fridge freezer'],
+    ['Silver freestanding fridge freezer', 'Steel fridge freezer'],
     ['1.5 bowl stainless steel sink', 'Sink'],
     ['Chimney cooker hood', 'Hood'],
     ['Free-standing washer dryer', 'Washing machine'],

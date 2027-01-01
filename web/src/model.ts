@@ -21,8 +21,8 @@ export type Room = {
 
 export type UnitKind = 'base' | 'wall' | 'tall' | 'worktop' | 'appliance'
 export type UnitModel =
-  | 'doors' | 'drawers' | 'worktop' | 'sink' | 'hob' | 'oven' | 'cooker' | 'hood'
-  | 'fridgeFreezer' | 'dishwasher' | 'washer' | 'boiler' | 'table' | 'chair'
+  | 'doors' | 'drawers' | 'worktop' | 'sink' | 'hob' | 'hobInduction' | 'hobTwoBurner' | 'hobWok' | 'hobMixed' | 'oven' | 'cooker' | 'hood'
+  | 'fridgeFreezer' | 'fridgeFreezerSteel' | 'dishwasher' | 'washer' | 'boiler' | 'table' | 'chair'
 
 export type Placement = {
   kind: UnitKind
@@ -41,7 +41,7 @@ export type Placement = {
 
 export type Finishes = {
   doors: string
-  worktop: 'oak' | 'walnut' | 'white' | 'grey' | 'black'
+  worktop: 'oak' | 'walnut' | 'white' | 'grey' | 'black' | 'paleStone'
   walls: string
   floor: 'stoneTile' | 'darkTile' | 'oak' | 'walnut'
   splashback: 'none' | 'metroTile' | 'worktop'
@@ -87,4 +87,4 @@ export const hasWorktop = (p: Placement) =>
   p.kind === 'base' || ['oven', 'dishwasher', 'washer'].includes(modelOf(p))
 
 /** Sinks and hobs are set into the worktop and unit beneath them. */
-export const isInset = (p: Placement) => modelOf(p) === 'sink' || modelOf(p) === 'hob'
+export const isInset = (p: Placement) => modelOf(p) === 'sink' || modelOf(p).startsWith('hob')

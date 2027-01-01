@@ -1,6 +1,50 @@
 import * as THREE from 'three'
 import type { Finishes } from '../model'
 
+/** Steel brushed from top to bottom. */
+const brushedSteel = () => texture(1024, c => {
+  const roll = dice(23)
+  c.fillStyle = '#d2d4d6'
+  c.fillRect(0, 0, 1024, 1024)
+  for (let i = 0; i < 14000; i++) {
+    c.fillStyle = roll() > 0.5 ? 'rgb(255 255 255 / 0.03)' : 'rgb(70 74 78 / 0.02)'
+    c.fillRect(roll() * 1024, roll() * 1200 - 200, 1, 120 + roll() * 500)
+  }
+})
+
+/** Marks on the glass of an induction hob, drawn as you see them from the front with the controls nearest. */
+function hobMarks(draw: (c: CanvasRenderingContext2D) => void) {
+  return texture(512, c => {
+    // The top of a box is seen from its far side, so turn it round.
+    c.translate(512, 512)
+    c.rotate(Math.PI)
+    c.fillStyle = '#050506'
+    c.fillRect(0, 0, 512, 512)
+    draw(c)
+  })
+}
+
+/** One induction area that runs from front to back, in four parts. */
+const inductionZone = () => hobMarks(c => {
+  c.fillStyle = '#8b8e92'
+  for (let y = 4; y < 512; y += 6) for (let x = 4; x < 512; x += 10) if (y % 128 > 5) c.fillRect(x, y, 3, 2)
+  c.fillStyle = '#e8eaec'
+  for (let part = 0; part < 4; part++) c.fillRect(250, part * 128 + 62, 10, 6)
+  for (const edge of [0, 508]) c.fillRect(0, edge, 512, 3)
+})
+
+const inductionControls = () => hobMarks(c => {
+  c.fillStyle = '#c9ccd0'
+  for (let x = 130; x < 390; x += 16) c.fillRect(x, 300, 4, 90)
+  for (const x of [50, 440]) {
+    c.lineWidth = 5
+    c.strokeStyle = '#c9ccd0'
+    c.strokeRect(x, 300, 28, 80)
+  }
+  c.fillStyle = '#e0261c'
+  for (const x of [150, 250, 350]) c.fillRect(x, 90, 20, 90)
+})
+
 export type Materials = ReturnType<typeof makeMaterials>
 
 function texture(size: number, draw: (c: CanvasRenderingContext2D) => void): THREE.CanvasTexture {
@@ -65,12 +109,37 @@ const metro = () => texture(512, c => {
 /** How many millimetres one repeat of each texture covers. */
 export const REPEAT = { wood: 640, floor: 400, boards: 1400, metro: 200 }
 
+/** Fine-grained pale stone with a few soft veins. */
+const paleStone = () => texture(1024, c => {
+  const roll = dice(11)
+  c.fillStyle = '#dedbd4'
+  c.fillRect(0, 0, 1024, 1024)
+  for (let i = 0; i < 9000; i++) {
+    c.fillStyle = roll() > 0.5 ? 'rgb(255 255 255 / 0.22)' : 'rgb(150 140 125 / 0.14)'
+    c.fillRect(roll() * 1024, roll() * 1024, 1 + roll() * 2, 1 + roll() * 2)
+  }
+  c.filter = 'blur(2px)'
+  for (let i = 0; i < 9; i++) {
+    const y = roll() * 1024, lean = (roll() - 0.5) * 500, bend = (roll() - 0.5) * 260
+    c.strokeStyle = `rgb(150 138 120 / ${0.1 + roll() * 0.16})`
+    c.lineWidth = 1 + roll() * 4
+    // Drawn again above and below, so a vein that leaves one edge comes back at the other.
+    for (const shift of [-1024, 0, 1024]) {
+      c.beginPath()
+      c.moveTo(0, y + shift)
+      c.bezierCurveTo(340, y + lean + bend + shift, 680, y - lean + bend + shift, 1024, y + shift)
+      c.stroke()
+    }
+  }
+})
+
 const WORKTOPS = {
   oak: { roughness: 0.45, map: () => wood([168, 122, 74], [206, 164, 112], 16) },
   walnut: { roughness: 0.4, map: () => wood([84, 54, 33], [128, 84, 54], 16) },
   white: { roughness: 0.2, color: '#f1f0ec' },
   grey: { roughness: 0.3, color: '#8d8e8d' },
   black: { roughness: 0.18, color: '#1d1d1f' },
+  paleStone: { roughness: 0.5, map: paleStone },
 }
 const FLOORS = {
   stoneTile: { roughness: 0.55, repeat: REPEAT.floor, map: () => tiledFloor('#b9b1a3', '#8f887c') },
@@ -82,6 +151,9 @@ const FLOORS = {
 export function makeMaterials(f: Finishes) {
   const plain = (color: THREE.ColorRepresentation, roughness: number, metalness = 0) =>
     new THREE.MeshStandardMaterial({ color, roughness, metalness })
+  // At full strength, the sun and a bright room reflected at a low angle turn black glass white.
+  const glass = (look: THREE.MeshPhysicalMaterialParameters) =>
+    new THREE.MeshPhysicalMaterial({ roughness: 0.2, specularIntensity: 0.18, ...look })
   const top = WORKTOPS[f.worktop], floor = FLOORS[f.floor]
   const worktop = 'map' in top
     ? new THREE.MeshStandardMaterial({ map: top.map(), roughness: top.roughness }) : plain(top.color, top.roughness)
@@ -102,6 +174,14 @@ export function makeMaterials(f: Finishes) {
     basin: plain('#8a8c90', 0.45, 0.6),
     black: plain('#101012', 0.25),
     glass: plain('#08080a', 0.08),
+    hobGlass: glass({ color: '#0a0b0d' }),
+    castIron: plain('#353a3e', 0.65, 0.3),
+    burner: plain('#16181a', 0.45, 0.5),
+    brushedSteel: new THREE.MeshStandardMaterial({ map: brushedSteel(), roughness: 0.34, metalness: 0.75, envMapIntensity: 1.5 }),
+    silverPaint: plain('#a6a8ab', 0.5, 0.2),
+    aluminium: plain('#c3c6ca', 0.3, 0.9),
+    inductionZone: glass({ map: inductionZone() }),
+    inductionControls: glass({ map: inductionControls() }),
     wood: plain('#6b4a33', 0.6),
   }
 }

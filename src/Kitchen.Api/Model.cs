@@ -10,10 +10,11 @@ public enum UnitKind { Base, Wall, Tall, Worktop, Appliance }
 /// <summary>What a placement is drawn as.</summary>
 public enum UnitModel
 {
-    Doors, Drawers, Worktop, Sink, Hob, Oven, Cooker, Hood, FridgeFreezer, Dishwasher, Washer, Boiler, Table, Chair,
+    Doors, Drawers, Worktop, Sink, Hob, HobInduction, HobTwoBurner, HobWok, HobMixed, Oven, Cooker, Hood,
+    FridgeFreezer, FridgeFreezerSteel, Dishwasher, Washer, Boiler, Table, Chair,
 }
 
-public enum WorktopFinish { Oak, Walnut, White, Grey, Black }
+public enum WorktopFinish { Oak, Walnut, White, Grey, Black, PaleStone }
 public enum FloorFinish { StoneTile, DarkTile, Oak, Walnut }
 public enum SplashbackFinish { None, MetroTile, Worktop }
 
