@@ -16,8 +16,8 @@ const surfaceOf = (p: Placement) => p.elevation + p.height + (hasWorktop(p) ? WO
 
 /**
  * Splashbacks go along every wall that units back onto, for as far as the worktop runs. That includes the corners,
- * where the unit faces the other way. They go up to a hood, stop at window sills, and a worktop with no units against
- * its wall gets none.
+ * where the unit faces the other way. They go up to a hood and stop at window sills. A worktop with no units against
+ * its wall gets none, unless there are cabinets over it to tile up to.
  */
 export function splashbackPanels(room: Room, placements: Placement[]): Panel[] {
   return wallsOf(room).flatMap(wall => {
@@ -26,7 +26,7 @@ export function splashbackPanels(room: Room, placements: Placement[]): Panel[] {
         const turned = (wall.angle - p.rotation + 720) % 360
         const s = shadow(wall, footprint(p))
         return {
-          from: Math.max(0, s.from), to: Math.min(wall.length, s.to), near: s.near, model: modelOf(p),
+          from: Math.max(0, s.from), to: Math.min(wall.length, s.to), near: s.near, model: modelOf(p), kind: p.kind,
           surface: surfaceOf(p), underside: p.elevation, hasSurface: hasWorktop(p) || ['worktop', 'cooker'].includes(modelOf(p)),
           square: Math.min(turned % 90, 90 - (turned % 90)) < 5,
           backs: modelOf(p) !== 'worktop' && Math.min(turned, 360 - turned) < 5,
@@ -42,9 +42,12 @@ export function splashbackPanels(room: Room, placements: Placement[]): Panel[] {
       else runs.push([s])
     }
 
-    return runs.filter(run => run.some(s => s.backs)).flatMap(run => {
+    return runs.flatMap(run => {
       const from = Math.min(...run.map(s => s.from)), to = Math.max(...run.map(s => s.to))
       const bottom = Math.max(...run.map(s => s.surface))
+      const over = against.filter(s => s.kind === 'wall' && s.backs && s.underside > bottom && s.from < to && s.to > from)
+      const level = run.some(s => s.backs) ? bottom + HEIGHT : Math.min(...over.map(s => s.underside))
+      if (level === Infinity) return []
       const openings = room.openings.filter(o => o.wall === wall.index)
       const hoods = against.filter(h => isHood(h.model) && h.backs && h.underside > bottom).map(h => {
         const beside = against.filter(s => s !== h && s.surface > bottom + HEIGHT && s.underside < h.underside)
@@ -59,7 +62,7 @@ export function splashbackPanels(room: Room, placements: Placement[]): Panel[] {
         const start = ends[i], middle = (start + end) / 2
         const sills = openings.filter(o => o.offset < middle && middle < o.offset + o.width).map(o => o.sill - UNDER_SILL)
         const undersides = hoods.filter(h => h.from < middle && middle < h.to).map(h => h.underside)
-        const top = Math.min(Math.max(bottom + HEIGHT, ...undersides), room.ceilingHeight, ...sills)
+        const top = Math.min(Math.max(level, ...undersides), room.ceilingHeight, ...sills)
         return { wall: wall.index, from: start, to: end, bottom, top }
       }).filter(p => p.to - p.from > 1 && p.top - p.bottom > 10)
     })
