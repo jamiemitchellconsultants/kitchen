@@ -4,6 +4,9 @@ import { hingeOf, modelOf, WORKTOP_THICKNESS, type Placement } from '../model'
 import { bowlOf, drainerOf, type Hole } from '../sink'
 import { REPEAT, type Materials } from './materials'
 
+/** The height of the rail set in above a door or drawer that has no handle. */
+const RAIL = 26
+
 /** Sizes along a unit: from its left end (as seen from above with its back at the bottom), out from its back, and up. */
 type Range = [number, number]
 
@@ -60,6 +63,12 @@ class Builder {
     return this.add(geometry, material, (s[0] + s[1]) / 2, (d[0] + d[1]) / 2, up)
   }
 
+  /** The rail that a front without a handle is opened by. Returns the height left under it. */
+  fingerRail(top: number, front: number, m: Materials) {
+    this.box([0, this.p.width], [front - 20, front - 17], [top - RAIL, top], m.aluminium)
+    return top - RAIL
+  }
+
   /** A level bar between two points, each given as along and out. */
   rail(from: [number, number], to: [number, number], width: number, h: Range, material: THREE.Material) {
     const along = to[0] - from[0], out = to[1] - from[1]
@@ -96,12 +105,14 @@ class Builder {
     }
   }
 
-  /** One or two doors across the front, with handles where they meet. */
-  doors(h: Range, front: number, handles: Range, m: Materials) {
+  /** One or two doors across the front, with handles where they meet, or a rail over them if there are none and `rail` is set. */
+  doors(h: Range, front: number, handles: Range, rail: boolean, m: Materials) {
+    const look = m.unit(this.p), top = look.handles || !rail ? h[1] : this.fingerRail(h[1], front, m)
     const w = this.p.width, hinge = hingeOf(this.p), count = hinge === 'both' ? 2 : 1
     for (let i = 0; i < count; i++) {
       const a = (w / count) * i, b = (w / count) * (i + 1)
-      this.box([a + 2, b - 2], [front - 20, front], [h[0] + 2, h[1] - 2], m.doors, 2)
+      this.box([a + 2, b - 2], [front - 20, front], [h[0] + 2, top - 2], look.front, 2)
+      if (!look.handles) continue
       // Seen from the front, the unit's left end is on the right.
       const at = hinge === 'right' || (count === 2 && i === 0) ? b - 45 : a + 45
       this.handle([at - 6, at + 6], handles, front, m.bar)
@@ -150,6 +161,7 @@ export function buildUnit(p: Placement, m: Materials, holes: Hole[], carved: Hol
   const { width: w, depth: d, height: h } = p
   const model = modelOf(p)
   const all: Range = [0, w]
+  const look = m.unit(p)
   const top = (from: number, thickness: number, overhang: number) => {
     const without = (piece: Hole, cuts: Hole[]) => cuts.reduce((left, c) => left.flatMap(l => cut(l, c)), [piece])
     const edge: Hole[] = overhang ? without({ s: all, d: [d, d + overhang] }, neighbours) : []
@@ -160,9 +172,9 @@ export function buildUnit(p: Placement, m: Materials, holes: Hole[], carved: Hol
   }
   const body = (bottom: number) => {
     const pieces = holes.reduce((left, hole) => left.flatMap(l => cut(l, hole)), [{ s: all, d: [0, d - 20] } as Hole])
-    for (const piece of pieces) b.box(piece.s, piece.d, [bottom, h], m.carcass)
+    for (const piece of pieces) b.box(piece.s, piece.d, [bottom, h], look.carcass)
   }
-  const plinth = () => b.box(all, [0, d - 70], [0, 100], m.carcass)
+  const plinth = () => b.box(all, [0, d - 70], [0, 100], look.carcass)
   const knob = (s: number, out: number, up: number, axis: 'up' | 'out') => b.cylinder(19, 26, [s, out, up], m.black, axis)
   const ovenFront = (top: number) => {
     b.box([2, w - 2], [d - 40, d - 4], [top - 115, top - 2], m.steel, 2)
@@ -244,10 +256,10 @@ export function buildUnit(p: Placement, m: Materials, holes: Hole[], carved: Hol
       const bottom = standing ? 100 : 0
       body(bottom)
       if (p.kind === 'tall' || (standing && h > 1500)) {
-        b.doors([bottom, h * 0.48], d, [h * 0.3, h * 0.46], m)
-        b.doors([h * 0.48, h], d, [h * 0.5, h * 0.66], m)
-      } else if (standing) b.doors([bottom, h], d, [Math.max(bottom + 50, h - 450), h - 40], m)
-      else b.doors([bottom, h], d, [30, Math.min(h - 30, 430)], m)
+        b.doors([bottom, h * 0.48], d, [h * 0.3, h * 0.46], true, m)
+        b.doors([h * 0.48, h], d, [h * 0.5, h * 0.66], false, m)
+      } else if (standing) b.doors([bottom, h], d, [Math.max(bottom + 50, h - 450), h - 40], true, m)
+      else b.doors([bottom, h], d, [30, Math.min(h - 30, 430)], false, m)
       break
     }
     case 'drawers': {
@@ -256,8 +268,9 @@ export function buildUnit(p: Placement, m: Materials, holes: Hole[], carved: Hol
       const first = (h - 100) * 0.2, rest = (h - 100 - first) / 3
       let edge = h
       for (const size of [first, rest, rest, rest]) {
-        b.box([2, w - 2], [d - 20, d], [edge - size + 2, edge - 2], m.doors, 2)
-        b.handle([w * 0.2, w * 0.8], [edge - size / 2 - 6, edge - size / 2 + 6], d, m.bar)
+        const under = look.handles ? edge : b.fingerRail(edge, d, m)
+        b.box([2, w - 2], [d - 20, d], [edge - size + 2, under - 2], look.front, 2)
+        if (look.handles) b.handle([w * 0.2, w * 0.8], [edge - size / 2 - 6, edge - size / 2 + 6], d, m.bar)
         edge -= size
       }
       break
@@ -323,8 +336,8 @@ export function buildUnit(p: Placement, m: Materials, holes: Hole[], carved: Hol
       induction([0, w * 0.66])
       break
     case 'oven':
-      b.box(all, [0, d - 40], [0, h], m.carcass)
-      b.box([2, w - 2], [d - 40, d - 20], [0, h - 594], m.doors)
+      b.box(all, [0, d - 40], [0, h], look.carcass)
+      b.box([2, w - 2], [d - 40, d - 20], [0, h - 594], look.front)
       ovenFront(h)
       break
     case 'cooker':
@@ -360,10 +373,12 @@ export function buildUnit(p: Placement, m: Materials, holes: Hole[], carved: Hol
       break
     }
     case 'fridgeFreezer': {
-      b.box(all, [0, d - 20], [0, h], m.carcass)
+      b.box(all, [0, d - 20], [0, h], look.carcass)
       const split = h * 0.45
       for (const [from, to, low] of [[90, split, split * 0.5], [split, h, split + 40]]) {
-        b.box([2, w - 2], [d - 20, d], [from + 2, to - 2], m.doors, 3)
+        const under = look.handles || to === h ? to : b.fingerRail(to, d, m)
+        b.box([2, w - 2], [d - 20, d], [from + 2, under - 2], look.front, 3)
+        if (!look.handles) continue
         const at = hingeOf(p) === 'right' ? w - 45 : 45
         b.handle([at - 6, at + 6], [low, low + Math.min(500, to - low - 40)], d, m.bar)
       }
@@ -402,8 +417,8 @@ export function buildUnit(p: Placement, m: Materials, holes: Hole[], carved: Hol
     case 'dishwasher':
       plinth()
       body(100)
-      b.box([2, w - 2], [d - 20, d], [102, h - 2], m.doors, 2)
-      b.handle([w * 0.15, w * 0.85], [h - 96, h - 84], d, m.bar)
+      b.box([2, w - 2], [d - 20, d], [102, (look.handles ? h : b.fingerRail(h, d, m)) - 2], look.front, 2)
+      if (look.handles) b.handle([w * 0.15, w * 0.85], [h - 96, h - 84], d, m.bar)
       break
     case 'washer':
       b.box([2, w - 2], [20, d - 10], [10, h - 8], m.white, 8)

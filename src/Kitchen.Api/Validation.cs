@@ -68,6 +68,7 @@ public static class Validation
         {
             errors.Colour("finishes.doors", finishes.Doors);
             errors.Colour("finishes.walls", finishes.Walls);
+            if (finishes.WallDoors is { } wallDoors) errors.Colour("finishes.wallDoors", wallDoors);
         }
         if (errors.HasNull("placements", option.Placements)) return errors.ToDictionary();
 

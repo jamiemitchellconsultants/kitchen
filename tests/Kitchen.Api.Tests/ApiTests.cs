@@ -122,6 +122,18 @@ public class ApiTests(WebApplicationFactory<Program> factory) : IClassFixture<We
     }
 
     [Fact]
+    public async Task Gloss_fronts_without_handles_in_two_colours_are_accepted()
+    {
+        var option = Sample("options.json")[0]!;
+        option["finishes"]!["wallDoors"] = "#ffffff";
+        option["finishes"]!["sheen"] = "gloss";
+        option["finishes"]!["handles"] = "none";
+        var room = await Post("/api/rooms", Sample("room.json"));
+        var saved = await Post($"/api/rooms/{room["id"]}/options", option);
+        Assert.True(JsonNode.DeepEquals(option, saved["option"]));
+    }
+
+    [Fact]
     public async Task A_metallic_resin_floor_is_accepted()
     {
         var option = Sample("options.json")[0]!;

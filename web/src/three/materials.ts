@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { mistAt } from '../mist'
-import type { Finishes } from '../model'
+import { frontsOf, type Finishes, type Placement } from '../model'
 
 /** Steel brushed from top to bottom. */
 const brushedSteel = () => texture(1024, c => {
@@ -178,9 +178,21 @@ export function makeMaterials(f: Finishes) {
   const top = WORKTOPS[f.worktop], floor = FLOORS[f.floor]
   const worktop = 'map' in top
     ? new THREE.MeshStandardMaterial({ map: top.map(), roughness: top.roughness }) : plain(top.color, top.roughness)
+  const front = (colour: string) => f.sheen === 'gloss'
+    ? new THREE.MeshPhysicalMaterial({ color: colour, roughness: 0.05, ior: 2.2, envMapIntensity: 0.5 }) : plain(colour, 0.35)
+  const inside = (colour: string) => plain(new THREE.Color(colour).multiplyScalar(f.sheen === 'gloss' ? 0.95 : 0.82), 0.5)
+  const colours = { base: f.doors, wall: f.wallDoors ?? f.doors }
+  const baseFront = front(colours.base), wallFront = front(colours.wall)
+  const baseCarcass = inside(colours.base), wallCarcass = inside(colours.wall)
   return {
-    doors: plain(f.doors, 0.35),
-    carcass: plain(new THREE.Color(f.doors).multiplyScalar(0.82), 0.5),
+    baseFront, wallFront, baseCarcass, wallCarcass,
+    /** Shiny enough to show the room in. */
+    mirrors: f.sheen === 'gloss' ? [baseFront, wallFront] : [],
+    /** What to make a unit's doors and sides from, and whether it has handles. */
+    unit(p: Placement) {
+      const look = frontsOf(p, f), base = look.colour === colours.base
+      return { front: base ? baseFront : wallFront, carcass: base ? baseCarcass : wallCarcass, handles: look.handles }
+    },
     worktop,
     walls: plain(f.walls, 0.95),
     ceiling: plain('#f7f6f3', 1),

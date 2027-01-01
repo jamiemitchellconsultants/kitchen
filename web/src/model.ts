@@ -49,6 +49,10 @@ export type Finishes = {
   walls: string
   floor: 'stoneTile' | 'darkTile' | 'oak' | 'walnut' | 'metallicResin'
   splashback: 'none' | 'metroTile' | 'worktop'
+  /** The colour of wall units, if it isn't the same as `doors`. */
+  wallDoors?: string
+  sheen?: 'satin' | 'gloss'
+  handles?: 'bar' | 'none'
 }
 
 /** A locked option can be copied or unlocked, but not changed or deleted. */
@@ -92,6 +96,12 @@ export function hingeOf(p: Placement): Hinge | null {
   if (model === 'fridgeFreezer' || model === 'fridgeFreezerSteel') return p.hinge ?? 'left'
   if (model !== 'doors' && model !== 'boiler') return null
   return p.hinge ?? (p.width > 650 ? 'both' : 'left')
+}
+
+/** How a unit's doors and drawers look. */
+export function frontsOf(p: Placement, f: Finishes) {
+  const upper = p.kind === 'wall' || modelOf(p) === 'boiler'
+  return { colour: (upper && f.wallDoors) || f.doors, gloss: f.sheen === 'gloss', handles: f.handles !== 'none' }
 }
 
 /** Units that stand on the floor and have a worktop drawn on them. */

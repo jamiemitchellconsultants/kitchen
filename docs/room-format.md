@@ -58,7 +58,7 @@ and `hobWok` are narrow gas modules to put side by side, and `hobMixed` has one 
 `hood` has a sloping canopy and `hoodBox` a flat one. `duct` is a round pipe that runs along its width.
 `boiler` is in a cupboard, and `boilerOnView` is the boiler itself, with its flue and pipes.
 
-`finishes` has five fields, all required if it is there:
+`finishes` has these fields. The first five rows are required if it is there, and the rest are optional:
 
 | Field | Meaning |
 | --- | --- |
@@ -66,6 +66,9 @@ and `hobWok` are narrow gas modules to put side by side, and `hobMixed` has one 
 | `worktop` | `oak`, `walnut`, `white`, `grey`, `black` or `paleStone` |
 | `floor` | `stoneTile`, `darkTile`, `oak`, `walnut` or `metallicResin` (dark grey, with pale metallic mist) |
 | `splashback` | `none`, `metroTile` or `worktop` |
+| `wallDoors` | The colour of wall units and the cupboard round a boiler, if it isn't the same as `doors` |
+| `sheen` | `satin` (if left out) or `gloss`, for all doors and drawers |
+| `handles` | `bar` (if left out) or `none`, which opens units on the floor by a rail set in above each front |
 
 An option with `locked` set to `true` can be copied or unlocked, but not changed or deleted. To unlock it, save it
 with `locked` left out or `false` and nothing else changed. Copies start unlocked. Deleting a room deletes its

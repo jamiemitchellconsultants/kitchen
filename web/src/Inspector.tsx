@@ -90,15 +90,17 @@ const choices = {
   worktop: { oak: 'Oak', walnut: 'Walnut', white: 'White stone', grey: 'Grey stone', black: 'Black stone', paleStone: 'Pale sintered stone' },
   floor: { stoneTile: 'Stone tile', darkTile: 'Dark tile', oak: 'Oak boards', walnut: 'Walnut boards', metallicResin: 'Dark grey metallic resin' },
   splashback: { none: 'None', metroTile: 'Metro tiles', worktop: 'Same as worktop' },
+  sheen: { satin: 'Satin', gloss: 'High gloss' },
+  handles: { bar: 'Bar handles', none: 'No handles' },
 }
-const doorColours = ['#f2f2ee', '#d9d4c7', '#a9b5a2', '#5f7161', '#2f4250', '#3a3a3c', '#b98d5f']
+const doorColours = ['#f2f2ee', '#d9d4c7', '#a9b5a2', '#5f7161', '#b4c2cc', '#2f4250', '#3a3a3c', '#b98d5f']
 
 export function FinishesEditor({ option, locked, onChange }: { option: DesignOption; locked: boolean; onChange: (finishes: Finishes) => void }) {
   const f = option.finishes ?? defaultFinishes
   const pick = <K extends keyof typeof choices>(key: K, label: string) => (
     <label>
       {label}
-      <select value={f[key]} onChange={e => onChange({ ...f, [key]: e.target.value })}>
+      <select value={f[key] ?? Object.keys(choices[key])[0]} onChange={e => onChange({ ...f, [key]: e.target.value })}>
         {Object.entries(choices[key]).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
       </select>
     </label>
@@ -114,6 +116,9 @@ export function FinishesEditor({ option, locked, onChange }: { option: DesignOpt
         </div>
         <div className="fields">
           <label>Doors<input type="color" value={f.doors} onChange={e => onChange({ ...f, doors: e.target.value })} /></label>
+          <label>Wall unit doors<input type="color" value={f.wallDoors ?? f.doors} onChange={e => onChange({ ...f, wallDoors: e.target.value })} /></label>
+          {pick('sheen', 'Door finish')}
+          {pick('handles', 'Handles')}
           <label>Walls<input type="color" value={f.walls} onChange={e => onChange({ ...f, walls: e.target.value })} /></label>
           {pick('worktop', 'Worktop')}
           {pick('floor', 'Floor')}

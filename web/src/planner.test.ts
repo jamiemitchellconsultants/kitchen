@@ -4,7 +4,7 @@ import sampleRoom from '../../samples/room.json'
 import { catalogue, makePlacement } from './catalogue'
 import { figuresFor, findProblems, priceOf } from './checks'
 import { footprint, outsideBy, overlapDepth, unitsAt, wallsOf } from './geometry'
-import { hingeOf, type DesignOption, type Placement, type Product, type Room } from './model'
+import { defaultFinishes, frontsOf, hingeOf, type DesignOption, type Placement, type Product, type Room } from './model'
 import { mistAt } from './mist'
 import { guessItem, money, placeProduct, replaceWith } from './products'
 import { snap } from './snap'
@@ -300,6 +300,27 @@ describe('products', () => {
     expect(priceOf(ps)).toEqual({ price: 0.3, unpriced: 2 })
     expect(money(1234.5)).toBe('£1,234.50')
     expect(money(82)).toBe('£82')
+  })
+})
+
+describe('cabinet fronts', () => {
+  const blue = { ...defaultFinishes, doors: '#b4c2cc' }
+
+  it('are one colour, satin and with bar handles unless an option says otherwise', () => {
+    for (const p of [unit(), unit({ kind: 'wall', elevation: 1300 })])
+      expect(frontsOf(p, blue)).toEqual({ colour: '#b4c2cc', gloss: false, handles: true })
+  })
+
+  it('can be another colour on the wall, including the cupboard round a boiler', () => {
+    const two = { ...blue, wallDoors: '#ffffff' }
+    expect(frontsOf(unit({ kind: 'wall', elevation: 1300 }), two).colour).toBe('#ffffff')
+    expect(frontsOf(unit({ kind: 'appliance', model: 'boiler', elevation: 1300 }), two).colour).toBe('#ffffff')
+    for (const p of [unit(), unit({ kind: 'tall', height: 2100 }), unit({ kind: 'appliance', model: 'dishwasher' })])
+      expect(frontsOf(p, two).colour).toBe('#b4c2cc')
+  })
+
+  it('can be high gloss with no handles', () => {
+    expect(frontsOf(unit(), { ...blue, sheen: 'gloss', handles: 'none' })).toEqual({ colour: '#b4c2cc', gloss: true, handles: false })
   })
 })
 

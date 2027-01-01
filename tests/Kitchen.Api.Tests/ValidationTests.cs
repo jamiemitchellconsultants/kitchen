@@ -92,5 +92,7 @@ public class ValidationTests
     {
         var finishes = new Finishes(colour, WorktopFinish.Oak, "#ffffff", FloorFinish.Oak, SplashbackFinish.None);
         Assert.Equal(!valid, Validation.Check(new DesignOption("Test", "", [], finishes)).ContainsKey("finishes.doors"));
+        var wall = finishes with { Doors = "#ffffff", WallDoors = colour };
+        Assert.Equal(!valid, Validation.Check(new DesignOption("Test", "", [], wall)).ContainsKey("finishes.wallDoors"));
     }
 }

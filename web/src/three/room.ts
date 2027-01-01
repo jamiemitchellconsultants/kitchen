@@ -7,7 +7,7 @@ import { dropBelow, needsWorktop } from '../worktops'
 import { disposeMaterials, makeMaterials } from './materials'
 import { buildUnit } from './units'
 
-export type Built = { group: THREE.Group; wallUnits: THREE.Object3D[]; units: THREE.Object3D[]; dispose: () => void }
+export type Built = { group: THREE.Group; wallUnits: THREE.Object3D[]; units: THREE.Object3D[]; mirrors: THREE.MeshStandardMaterial[]; dispose: () => void }
 
 /**
  * Builds a room and everything in it, in metres with Y up: room (x, y, height) becomes (x, height, -y).
@@ -98,7 +98,7 @@ export function buildRoom(room: Room, option: DesignOption): Built {
   })
 
   return {
-    group, units,
+    group, units, mirrors: m.mirrors,
     wallUnits: units.filter((_, i) => option.placements[i].elevation >= 1000),
     dispose() {
       group.traverse(o => { if (o instanceof THREE.Mesh) o.geometry.dispose() })
