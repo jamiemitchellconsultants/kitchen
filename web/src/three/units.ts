@@ -1,11 +1,11 @@
 import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
-import { hasWorktop, hingeOf, modelOf, WORKTOP_THICKNESS, type Placement } from '../model'
+import { hingeOf, modelOf, WORKTOP_THICKNESS, type Placement } from '../model'
+import { bowlOf, drainerOf, type Hole } from '../sink'
 import { REPEAT, type Materials } from './materials'
 
 /** Sizes along a unit: from its left end (as seen from above with its back at the bottom), out from its back, and up. */
 type Range = [number, number]
-export type Hole = { s: Range; d: Range }
 
 /**
  * Builds a unit from boxes measured in millimetres. Its origin is the back left bottom corner of the
@@ -42,6 +42,21 @@ class Builder {
     const mesh = this.add(new THREE.TorusGeometry(radius / 1000, thickness / 1000, 12, 48), material, ...at)
     if (axis === 'up') mesh.rotation.x = Math.PI / 2
     return mesh
+  }
+
+  /** The top of a carved drainer: grooves that run along to its left end and get deeper on the way. */
+  grooves({ s, d }: Hole, up: number, material: THREE.Material) {
+    const pitch = 32, half = 6, deepest = 5, along = s[1] - s[0], out = d[1] - d[0]
+    const geometry = new THREE.PlaneGeometry(along / 1000, out / 1000, 24, Math.round(out / 2)).rotateX(-Math.PI / 2)
+    const at = geometry.getAttribute('position'), count = Math.floor((out - 30) / pitch), first = (out - (count - 1) * pitch) / 2
+    for (let i = 0; i < at.count; i++) {
+      const fall = Math.min(1, Math.max(0, 0.96 - (at.getX(i) * 1000 + along / 2) / along))
+      const across = out / 2 - at.getZ(i) * 1000, nearest = first + Math.min(count - 1, Math.max(0, Math.round((across - first) / pitch))) * pitch
+      const off = Math.abs(across - nearest) / half
+      if (off < 1) at.setY(i, (-deepest * fall * Math.sqrt(1 - off * off)) / 1000)
+    }
+    geometry.computeVertexNormals()
+    return this.add(geometry, material, (s[0] + s[1]) / 2, (d[0] + d[1]) / 2, up)
   }
 
   /** A level bar between two points, each given as along and out. */
@@ -123,17 +138,12 @@ function cut(rect: Hole, hole: Hole): Hole[] {
   ].filter(r => r.s[1] - r.s[0] > 0.5 && r.d[1] - r.d[0] > 0.5)
 }
 
-/** The bowl of a sink, in the sink's own measurements. The drainer is on the left as you face it. */
-export function bowlOf(p: Placement): Hole {
-  const width = Math.min(p.width - 60, 400)
-  return { s: [45, 45 + width], d: [75, p.depth - 45] }
-}
-
 /**
- * Draws one placement. `holes` are sink bowls to cut through its worktop, and `neighbours` are units whose
- * own worktops its front edge must not run into, all in its own measurements.
+ * Draws one placement. `holes` are sink bowls to cut through it, `carved` are drainers to
+ * leave out of its worktop because the sink draws them, and `neighbours` are units whose
+ * own worktops its front edge must not run into, all in its own measurements. `ownTop` adds a worktop to it.
  */
-export function buildUnit(p: Placement, m: Materials, holes: Hole[], neighbours: Hole[]): THREE.Group {
+export function buildUnit(p: Placement, m: Materials, holes: Hole[], carved: Hole[], neighbours: Hole[], ownTop: boolean): THREE.Group {
   const b = new Builder(p)
   const { width: w, depth: d, height: h } = p
   const model = modelOf(p)
@@ -141,7 +151,7 @@ export function buildUnit(p: Placement, m: Materials, holes: Hole[], neighbours:
   const top = (from: number, thickness: number, overhang: number) => {
     const without = (piece: Hole, cuts: Hole[]) => cuts.reduce((left, c) => left.flatMap(l => cut(l, c)), [piece])
     const edge: Hole[] = overhang ? without({ s: all, d: [d, d + overhang] }, neighbours) : []
-    for (const piece of [{ s: all, d: [0, d] as Range }, ...edge].flatMap(piece => without(piece, holes))) {
+    for (const piece of [{ s: all, d: [0, d] as Range }, ...edge].flatMap(piece => without(piece, [...holes, ...carved]))) {
       const mesh = b.box(piece.s, piece.d, [from, from + thickness], m.worktop)
       if (mesh) worldTexture(mesh, p, REPEAT.wood)
     }
@@ -182,6 +192,12 @@ export function buildUnit(p: Placement, m: Materials, holes: Hole[], neighbours:
     const half = Math.min(118, ((across.at(-1)! - across[0]) / (across.length - 1)) / 2 - 8)
     const deep = d[1] - d[0]
     across.forEach((s, i) => gasColumn(s, half, d, up, [[d[0] + deep * 0.26, i % 2 ? 36 : 30], [d[0] + deep * 0.75, i % 2 ? 24 : 46]]))
+  }
+  const tap = (middle: number, up: number) => {
+    b.cylinder(20, 90, [middle, 38, up + 45], m.bar)
+    b.tube([[middle, 38, up + 60], [middle, 38, up + 260], [middle, 70, up + 340], [middle, 130, up + 365],
+      [middle, 190, up + 330], [middle, 205, up + 220]], 12, m.bar)
+    b.box([middle + 15, middle + 70], [32, 44], [up + 60, up + 74], m.bar, 5)
   }
   const hobKnob = (s: number, out: number, up: number, turn = 0) => {
     b.cylinder(25, 2, [s, out, up + 1], m.black)
@@ -259,10 +275,23 @@ export function buildUnit(p: Placement, m: Materials, holes: Hole[], neighbours:
       b.cylinder(38, 6, [middle, (bowl.d[0] + bowl.d[1]) / 2, 8], m.black)
       for (let out = 90; out < d - 80 && w - bowl.s[1] > 150; out += 42)
         b.box([bowl.s[1] + 50, w - 40], [out, out + 8], [h, h + 4], m.steel, 2)
-      b.cylinder(20, 90, [middle, 38, h + 45], m.bar)
-      b.tube([[middle, 38, h + 60], [middle, 38, h + 260], [middle, 70, h + 340], [middle, 130, h + 365],
-        [middle, 190, h + 330], [middle, 205, h + 220]], 12, m.bar)
-      b.box([middle + 15, middle + 70], [32, 44], [h + 60, h + 74], m.bar, 5)
+      tap(middle, h)
+      break
+    }
+    case 'sinkUndermount': {
+      const bowl = bowlOf(p), drainer = drainerOf(p), middle = (bowl.s[0] + bowl.s[1]) / 2
+      // The stone shows above the bowl, which hangs from under it.
+      const rim = h - 20, [s0, s1] = bowl.s, [d0, d1] = bowl.d
+      b.box(bowl.s, bowl.d, [0, 4], m.basin)
+      for (const s of [s0, s1 - 2]) b.box([s, s + 2], bowl.d, [0, rim], m.basin)
+      for (const out of [d0, d1 - 2]) b.box(bowl.s, [out, out + 2], [0, rim], m.basin)
+      b.cylinder(45, 3, [middle, (d0 + d1) / 2, 5], m.aluminium)
+      b.cylinder(30, 3, [middle, (d0 + d1) / 2, 6], m.black)
+      if (drainer) {
+        const under = b.box(drainer.s, drainer.d, [h - WORKTOP_THICKNESS, h - 5.5], m.worktop)
+        for (const mesh of [under, b.grooves(drainer, h, m.worktop)]) if (mesh) worldTexture(mesh, p, REPEAT.wood)
+      }
+      tap(middle, h)
       break
     }
     case 'hob':
@@ -359,7 +388,7 @@ export function buildUnit(p: Placement, m: Materials, holes: Hole[], neighbours:
       break
   }
 
-  if (hasWorktop(p)) top(h, WORKTOP_THICKNESS, 20)
+  if (ownTop) top(h, WORKTOP_THICKNESS, 20)
 
   b.group.position.set(p.x / 1000, p.elevation / 1000, -p.y / 1000)
   b.group.rotation.y = (p.rotation * Math.PI) / 180

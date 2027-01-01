@@ -24,6 +24,7 @@ const words: [RegExp, string][] = [
   [/\bdomino\b.*\bgas\b|\bgas\b.*\bdomino\b/, 'Two-burner gas hob'],
   [/\b(hob|cooktop)\b/, 'Hob'],
   [/\b(oven|microwave)\b/, 'Oven'],
+  [/\bunder-?mount(ed)?\b.*\bsink\b|\bsink\b.*\bunder-?mount(ed)?\b/, 'Undermounted sink'],
   [/\bsink\b/, 'Sink'],
   [/\b(worktop|work surface|countertop)\b/, 'Worktop'],
   [/\b(table)\b/, 'Table'],

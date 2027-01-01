@@ -10,7 +10,7 @@ public enum UnitKind { Base, Wall, Tall, Worktop, Appliance }
 /// <summary>What a placement is drawn as.</summary>
 public enum UnitModel
 {
-    Doors, Drawers, Worktop, Sink, Hob, HobInduction, HobTwoBurner, HobWok, HobMixed, Oven, Cooker, Hood,
+    Doors, Drawers, Worktop, Sink, SinkUndermount, Hob, HobInduction, HobTwoBurner, HobWok, HobMixed, Oven, Cooker, Hood,
     FridgeFreezer, FridgeFreezerSteel, Dishwasher, Washer, Boiler, Table, Chair,
 }
 

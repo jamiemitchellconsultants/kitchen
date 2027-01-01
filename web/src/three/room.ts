@@ -1,9 +1,11 @@
 import * as THREE from 'three'
 import { wallsOf } from '../geometry'
 import { defaultFinishes, hasWorktop, modelOf, type DesignOption, type Placement, type Room } from '../model'
+import { bowlOf, drainerOf, type Hole } from '../sink'
 import { splashbackPanels } from '../splashback'
+import { needsWorktop } from '../worktops'
 import { disposeMaterials, makeMaterials } from './materials'
-import { bowlOf, buildUnit, type Hole } from './units'
+import { buildUnit } from './units'
 
 export type Built = { group: THREE.Group; wallUnits: THREE.Object3D[]; units: THREE.Object3D[]; dispose: () => void }
 
@@ -89,7 +91,7 @@ export function buildRoom(room: Room, option: DesignOption): Built {
   }
 
   const units = option.placements.map((p, i) => {
-    const unit = buildUnit(p, m, holesIn(p, option.placements), worktopsBeside(p, option.placements))
+    const unit = buildUnit(p, m, holesIn(p, option.placements, bowlOf), holesIn(p, option.placements, drainerOf), worktopsBeside(p, option.placements), needsWorktop(p, option.placements))
     unit.userData.placement = i
     group.add(unit)
     return unit
@@ -106,10 +108,13 @@ export function buildRoom(room: Room, option: DesignOption): Built {
   }
 }
 
-/** Sink bowls over a unit's worktop, in the unit's own measurements. Only exact when they are square to each other. */
-function holesIn(p: Placement, all: Placement[]): Hole[] {
+/** Parts of sinks over a unit's worktop, in the unit's own measurements. Only exact when they are square to each other. */
+function holesIn(p: Placement, all: Placement[], part: (sink: Placement) => Hole | null): Hole[] {
   if (!hasWorktop(p) && modelOf(p) !== 'worktop') return []
-  return all.filter(q => modelOf(q) === 'sink').map(sink => within(p, sink, bowlOf(sink)))
+  return all.filter(q => modelOf(q).startsWith('sink')).flatMap(sink => {
+    const hole = part(sink)
+    return hole ? [within(p, sink, hole)] : []
+  })
 }
 
 function worktopsBeside(p: Placement, all: Placement[]): Hole[] {

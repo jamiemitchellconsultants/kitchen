@@ -76,7 +76,7 @@ label.wide { margin-bottom: 8px; }
 .plan.locked .unit { cursor: pointer; }
 .plan .unit rect { fill: #e3e8ea; stroke: #59646b; stroke-width: 10; }
 .plan .unit .front { stroke: #59646b; stroke-width: 10; }
-.plan .sink rect, .plan [class*=' hob'] rect { fill: #c6d3da; }
+.plan [class*=' sink'] rect, .plan [class*=' hob'] rect { fill: #c6d3da; }
 .plan .table rect, .plan .chair rect { fill: #e8dccd; }
 .plan .high rect { fill: rgb(150 180 205 / 0.35); stroke-dasharray: 40 25; }
 .plan .problem rect { fill: #f8d3cf; stroke: var(--bad); }
