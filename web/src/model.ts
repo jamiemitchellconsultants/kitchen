@@ -45,7 +45,8 @@ export type Finishes = {
   splashback: 'none' | 'metroTile' | 'worktop'
 }
 
-export type DesignOption = { name: string; notes: string; placements: Placement[]; finishes?: Finishes }
+/** A locked option can be copied or unlocked, but not changed or deleted. */
+export type DesignOption = { name: string; notes: string; placements: Placement[]; finishes?: Finishes; locked?: boolean }
 export type StoredRoom = { id: string; updatedAt: string; room: Room }
 export type StoredOption = { id: string; roomId: string; updatedAt: string; option: DesignOption }
 

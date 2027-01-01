@@ -60,13 +60,20 @@ public sealed class Store(NpgsqlDataSource db, JsonSerializerOptions json)
             returning id, room_id, updated_at, document
             """, ReadOption, Id(Guid.CreateVersion7()), Id(roomId), Document(option));
 
+    /// <summary>
+    /// Returns null when the option does not exist, or is locked and this would do more than unlock it. A page
+    /// opened before it was locked doesn't know about the lock, so leaving it out isn't enough to change anything.
+    /// </summary>
     public Task<StoredOption?> ReplaceOption(Guid id, DesignOption option) =>
         One("""
-            update options set document = $2, updated_at = now() where id = $1
+            update options set document = $2, updated_at = now()
+            where id = $1 and (document->'locked' is distinct from 'true' or document - 'locked' = $2 - 'locked')
             returning id, room_id, updated_at, document
             """, ReadOption, Id(id), Document(option));
 
-    public Task<bool> DeleteOption(Guid id) => Delete("delete from options where id = $1", id);
+    /// <summary>Returns false when the option does not exist or is locked.</summary>
+    public Task<bool> DeleteOption(Guid id) =>
+        Delete("delete from options where id = $1 and document->'locked' is distinct from 'true'", id);
 
     private async Task<List<T>> Query<T>(string sql, Func<NpgsqlDataReader, T> read, params NpgsqlParameter[] parameters)
     {
