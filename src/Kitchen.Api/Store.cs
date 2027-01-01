@@ -9,7 +9,9 @@ public sealed class Store(NpgsqlDataSource db, JsonSerializerOptions json)
 {
     public async Task CreateTables()
     {
+        // Copies that start together take turns, because "if not exists" can still collide on an empty database.
         await using var command = db.CreateCommand("""
+            select pg_advisory_xact_lock(5459487);
             create table if not exists rooms (
                 id uuid primary key,
                 updated_at timestamptz not null default now(),
