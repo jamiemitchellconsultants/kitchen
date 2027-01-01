@@ -7,6 +7,16 @@ public enum OpeningKind { Door, Window, Opening }
 public enum ServiceKind { Water, Waste, Gas, Electric, Extraction, Boiler, Radiator }
 public enum UnitKind { Base, Wall, Tall, Worktop, Appliance }
 
+/// <summary>What a placement is drawn as.</summary>
+public enum UnitModel
+{
+    Doors, Drawers, Worktop, Sink, Hob, Oven, Cooker, Hood, FridgeFreezer, Dishwasher, Washer, Boiler, Table, Chair,
+}
+
+public enum WorktopFinish { Oak, Walnut, White, Grey, Black }
+public enum FloorFinish { StoneTile, DarkTile, Oak, Walnut }
+public enum SplashbackFinish { None, MetroTile, Worktop }
+
 /// <summary>A point on the floor, seen from above.</summary>
 public record Corner(int X, int Y);
 
@@ -27,14 +37,21 @@ public record Room(
 /// <summary>
 /// A cabinet or appliance in the room. X and Y are the centre of its footprint and Elevation is the
 /// height of its underside. At rotation 0 its back faces -Y; rotation is anticlockwise in degrees.
+/// Without a Model, it is drawn as the plainest unit of its kind.
 /// </summary>
 public record Placement(
     UnitKind Kind, string Label,
     int Width, int Depth, int Height,
-    int X, int Y, int Elevation, double Rotation);
+    int X, int Y, int Elevation, double Rotation,
+    UnitModel? Model = null);
+
+/// <summary>Colours and materials. Doors and Walls are colours such as #f2f2ee.</summary>
+public record Finishes(
+    string Doors, WorktopFinish Worktop, string Walls, FloorFinish Floor, SplashbackFinish Splashback);
 
 /// <summary>One candidate design for a room. A room can have any number of these.</summary>
-public record DesignOption(string Name, string Notes, IReadOnlyList<Placement> Placements);
+public record DesignOption(
+    string Name, string Notes, IReadOnlyList<Placement> Placements, Finishes? Finishes = null);
 
 public record StoredRoom(Guid Id, DateTime UpdatedAt, Room Room);
 public record StoredOption(Guid Id, Guid RoomId, DateTime UpdatedAt, DesignOption Option);

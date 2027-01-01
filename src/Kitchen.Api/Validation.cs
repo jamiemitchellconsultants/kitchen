@@ -48,6 +48,11 @@ public static class Validation
     {
         var errors = new Errors();
         errors.Name("name", option.Name);
+        if (option.Finishes is { } finishes)
+        {
+            errors.Colour("finishes.doors", finishes.Doors);
+            errors.Colour("finishes.walls", finishes.Walls);
+        }
         if (errors.HasNull("placements", option.Placements)) return errors.ToDictionary();
 
         for (var i = 0; i < option.Placements.Count; i++)
@@ -178,6 +183,12 @@ public static class Validation
                 Add(field, "Must be 1 to 200 characters.");
         }
 
+        public void Colour(string field, string value)
+        {
+            if (value.Length != 7 || value[0] != '#' || !value.AsSpan(1).ContainsOnlyHex())
+                Add(field, "Must be a colour such as #f2f2ee.");
+        }
+
         public void Size(string field, int value)
         {
             if (value is < 1 or > MaxLength) Add(field, $"Must be from 1 to {MaxLength} mm.");
@@ -195,5 +206,15 @@ public static class Validation
 
         public Dictionary<string, string[]> ToDictionary() =>
             found.ToDictionary(e => e.Key, e => e.Value.ToArray());
+    }
+}
+
+file static class HexExtensions
+{
+    public static bool ContainsOnlyHex(this ReadOnlySpan<char> text)
+    {
+        foreach (var c in text)
+            if (!char.IsAsciiHexDigit(c)) return false;
+        return true;
     }
 }

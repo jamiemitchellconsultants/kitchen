@@ -81,4 +81,16 @@ public class ValidationTests
         var option = new DesignOption("Test", "", [new(UnitKind.Base, "Unit", 600, 600, 870, 0, 0, 0, rotation)]);
         Assert.Equal(valid, Validation.Check(option).Count == 0);
     }
+
+    [Theory]
+    [InlineData("#f2F2ee", true)]
+    [InlineData("f2f2ee", false)]
+    [InlineData("#f2f2e", false)]
+    [InlineData("#f2f2eg", false)]
+    [InlineData("red", false)]
+    public void Checks_colours(string colour, bool valid)
+    {
+        var finishes = new Finishes(colour, WorktopFinish.Oak, "#ffffff", FloorFinish.Oak, SplashbackFinish.None);
+        Assert.Equal(!valid, Validation.Check(new DesignOption("Test", "", [], finishes)).ContainsKey("finishes.doors"));
+    }
 }

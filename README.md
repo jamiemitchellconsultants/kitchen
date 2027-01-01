@@ -5,8 +5,8 @@ Scan a kitchen, then generate and compare design options for it.
 | Step | What it adds | Status |
 | --- | --- | --- |
 | 1. Foundations | Room format, API and database in Docker | Built |
-| 2. Scanner | iPhone app that scans the room and sends it to the API | Built, not yet tried on a real room |
-| 3. Planner | Browser app to lay out units and see each option in 3D | Planned |
+| 2. Scanner | iPhone app that scans the room and sends it to the API | Built, and used on a real room |
+| 3. Planner | Browser app to lay out units and see each option in 3D | Built |
 | 4. Product finder | Real products, with sizes and prices, in place of generic units | Planned |
 
 ## Run it
@@ -19,11 +19,29 @@ docker compose up --build --detach
 ./scripts/load-sample.sh                                  # a made-up room with two design options
 ```
 
+- Planner: <http://localhost:8080>
 - Rooms: <http://localhost:8080/api/rooms>
 - API description: <http://localhost:8080/openapi/v1.json>
 
 The API has no sign-in, so it only accepts connections from your own machine. Your data stays in a
 Docker volume. `docker compose down` keeps it; `docker compose down --volumes` deletes it.
+
+## Plan a kitchen
+
+Open <http://localhost:8080>. Choose a room, then an option.
+
+- **Add** a unit from the list on the left, then drag it on the plan. Units snap to walls and to each
+  other. Hold Alt to place one freely, or use the arrow keys to move it 10 mm (100 mm with Shift).
+- **Select** a unit on the plan or in 3D to change its size and position. To fit a sink or hob into a
+  unit, select the unit first.
+- **Copy option** gives you a variation to change. **Compare with** shows two options side by side, with
+  the same camera and their storage and worktop figures.
+- The list on the right says when something overlaps, doesn't fit, or blocks a door or window.
+- **Export** saves a room and all its options as a `.kitchen.json` file, and **Import** loads one. Git
+  ignores these files, because they hold real measurements.
+
+Changes save themselves. The pictures show size, position and colour. The doors, handles and appliances
+are generic until real products are added in step 4.
 
 ## Rooms and options
 
@@ -83,6 +101,15 @@ docker run --rm --detach --name kitchen-test-db --publish 127.0.0.1:5433:5432 \
 ConnectionStrings__Kitchen="Host=localhost;Port=5433;Username=kitchen;Database=kitchen" \
   dotnet test --solution Kitchen.slnx
 docker stop kitchen-test-db
+```
+
+The planner is in `web/` and needs Node 24. `npm run dev` reloads as you edit, and uses the API in Docker.
+
+```bash
+cd web
+npm ci
+npm test
+npm run dev      # http://localhost:5173
 ```
 
 GitHub Actions doesn't build the iPhone app. On a Mac, `./scripts/check-ios.sh` tests the scan

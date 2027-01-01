@@ -14,4 +14,6 @@ run and test it, and `docs/room-format.md` for the data format and its coordinat
   `./scripts/check-ios.sh` on a Mac before merging and say in the pull request that it passed.
 - If the room format changes, update `Model.cs`, `docs/room-format.md`, `samples/` and
   `ios/RoomConversion/Sources/RoomConversion/Room.swift` together.
+- The planner also reads the format, so change `web/src/model.ts` with it. Design options are not used in `ios/`.
+- In `web/`, keep geometry, snapping and fit checks free of React and three.js, and test them in `planner.test.ts`.
 - In `ios/`, code that doesn't need RoomPlan belongs in the `RoomConversion` package, where it can be tested without a phone.

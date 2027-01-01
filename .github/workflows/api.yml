@@ -1,4 +1,4 @@
-# Runs only when the API or its Docker setup changes. The iPhone app is built on a Mac, not here.
+# Runs only when the API, the planner or their Docker setup changes. The iPhone app is built on a Mac, not here.
 name: API
 
 on:
@@ -6,6 +6,7 @@ on:
     paths:
       - src/**
       - tests/**
+      - web/**
       - samples/**
       - scripts/load-sample.sh
       - compose.yaml
@@ -19,6 +20,7 @@ on:
     paths:
       - src/**
       - tests/**
+      - web/**
       - samples/**
       - scripts/load-sample.sh
       - compose.yaml
@@ -59,7 +61,23 @@ jobs:
         env:
           ConnectionStrings__Kitchen: Host=localhost;Username=kitchen;Database=kitchen
 
-  docker:
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm test
+
+  docker: # also type-checks and builds the planner
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -69,6 +87,7 @@ jobs:
           echo "POSTGRES_PASSWORD=$(openssl rand -hex 16)" > .env
           docker compose up --build --detach
           curl --fail --silent --show-error --retry 30 --retry-delay 1 --retry-all-errors http://localhost:8080/health
+          curl --fail --silent --show-error http://localhost:8080/ | grep --quiet 'Kitchen planner'
       - run: ./scripts/load-sample.sh
       - if: failure()
         run: docker compose logs

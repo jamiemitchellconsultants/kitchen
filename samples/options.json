@@ -3,25 +3,31 @@
     "name": "Single run under the window",
     "notes": "Everything on one wall. Cheapest, least worktop.",
     "placements": [
-      { "kind": "appliance", "label": "Fridge freezer", "width": 600, "depth": 650, "height": 2000, "x": 300, "y": 325, "elevation": 0, "rotation": 0 },
-      { "kind": "base", "label": "Drawer unit 600", "width": 600, "depth": 600, "height": 870, "x": 900, "y": 300, "elevation": 0, "rotation": 0 },
-      { "kind": "base", "label": "Base unit 600", "width": 600, "depth": 600, "height": 870, "x": 1500, "y": 300, "elevation": 0, "rotation": 0 },
-      { "kind": "base", "label": "Sink unit 800", "width": 800, "depth": 600, "height": 870, "x": 2200, "y": 300, "elevation": 0, "rotation": 0 },
-      { "kind": "appliance", "label": "Dishwasher", "width": 600, "depth": 600, "height": 870, "x": 2900, "y": 300, "elevation": 0, "rotation": 0 },
-      { "kind": "appliance", "label": "Cooker", "width": 600, "depth": 600, "height": 900, "x": 3500, "y": 300, "elevation": 0, "rotation": 0 }
-    ]
+      { "kind": "appliance", "label": "Fridge freezer", "width": 600, "depth": 650, "height": 2000, "x": 300, "y": 325, "elevation": 0, "rotation": 0, "model": "fridgeFreezer" },
+      { "kind": "base", "label": "Drawer unit 600", "width": 600, "depth": 600, "height": 870, "x": 900, "y": 300, "elevation": 0, "rotation": 0, "model": "drawers" },
+      { "kind": "base", "label": "Base unit 600", "width": 600, "depth": 600, "height": 870, "x": 1500, "y": 300, "elevation": 0, "rotation": 0, "model": "doors" },
+      { "kind": "base", "label": "Sink unit 800", "width": 800, "depth": 600, "height": 870, "x": 2200, "y": 300, "elevation": 0, "rotation": 0, "model": "doors" },
+      { "kind": "appliance", "label": "Sink", "width": 780, "depth": 500, "height": 190, "x": 2200, "y": 315, "elevation": 725, "rotation": 0, "model": "sink" },
+      { "kind": "appliance", "label": "Dishwasher", "width": 600, "depth": 600, "height": 870, "x": 2900, "y": 300, "elevation": 0, "rotation": 0, "model": "dishwasher" },
+      { "kind": "appliance", "label": "Cooker", "width": 600, "depth": 600, "height": 900, "x": 3500, "y": 300, "elevation": 0, "rotation": 0, "model": "cooker" },
+      { "kind": "appliance", "label": "Hood", "width": 600, "depth": 480, "height": 750, "x": 3500, "y": 240, "elevation": 1650, "rotation": 0, "model": "hood" }
+    ],
+    "finishes": { "doors": "#f2f2ee", "worktop": "oak", "walls": "#e9e4da", "floor": "stoneTile", "splashback": "metroTile" }
   },
   {
     "name": "L-shape with cooker on the right",
     "notes": "Moves cooking to the wall with the electric supply.",
     "placements": [
-      { "kind": "base", "label": "Drawer unit 800", "width": 800, "depth": 600, "height": 870, "x": 1400, "y": 300, "elevation": 0, "rotation": 0 },
-      { "kind": "base", "label": "Sink unit 800", "width": 800, "depth": 600, "height": 870, "x": 2200, "y": 300, "elevation": 0, "rotation": 0 },
-      { "kind": "appliance", "label": "Dishwasher", "width": 600, "depth": 600, "height": 870, "x": 2900, "y": 300, "elevation": 0, "rotation": 0 },
-      { "kind": "base", "label": "Corner unit 1000", "width": 1000, "depth": 600, "height": 870, "x": 3700, "y": 300, "elevation": 0, "rotation": 0 },
-      { "kind": "base", "label": "Base unit 600", "width": 600, "depth": 600, "height": 870, "x": 3900, "y": 900, "elevation": 0, "rotation": 90 },
-      { "kind": "appliance", "label": "Cooker", "width": 600, "depth": 600, "height": 900, "x": 3900, "y": 1500, "elevation": 0, "rotation": 90 },
-      { "kind": "appliance", "label": "Fridge freezer", "width": 600, "depth": 650, "height": 2000, "x": 3875, "y": 2100, "elevation": 0, "rotation": 90 }
-    ]
+      { "kind": "base", "label": "Drawer unit 800", "width": 800, "depth": 600, "height": 870, "x": 1400, "y": 300, "elevation": 0, "rotation": 0, "model": "drawers" },
+      { "kind": "base", "label": "Sink unit 800", "width": 800, "depth": 600, "height": 870, "x": 2200, "y": 300, "elevation": 0, "rotation": 0, "model": "doors" },
+      { "kind": "appliance", "label": "Sink", "width": 780, "depth": 500, "height": 190, "x": 2200, "y": 315, "elevation": 725, "rotation": 0, "model": "sink" },
+      { "kind": "appliance", "label": "Dishwasher", "width": 600, "depth": 600, "height": 870, "x": 2900, "y": 300, "elevation": 0, "rotation": 0, "model": "dishwasher" },
+      { "kind": "base", "label": "Corner unit 1000", "width": 1000, "depth": 600, "height": 870, "x": 3700, "y": 300, "elevation": 0, "rotation": 0, "model": "doors" },
+      { "kind": "base", "label": "Base unit 600", "width": 600, "depth": 600, "height": 870, "x": 3900, "y": 900, "elevation": 0, "rotation": 90, "model": "doors" },
+      { "kind": "appliance", "label": "Cooker", "width": 600, "depth": 600, "height": 900, "x": 3900, "y": 1500, "elevation": 0, "rotation": 90, "model": "cooker" },
+      { "kind": "appliance", "label": "Fridge freezer", "width": 600, "depth": 650, "height": 2000, "x": 3875, "y": 2100, "elevation": 0, "rotation": 90, "model": "fridgeFreezer" },
+      { "kind": "appliance", "label": "Hood", "width": 600, "depth": 480, "height": 750, "x": 3960, "y": 1500, "elevation": 1650, "rotation": 90, "model": "hood" }
+    ],
+    "finishes": { "doors": "#5f7161", "worktop": "white", "walls": "#f0ede6", "floor": "oak", "splashback": "worktop" }
   }
 ]
