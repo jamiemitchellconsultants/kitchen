@@ -121,6 +121,16 @@ public class ApiTests(WebApplicationFactory<Program> factory) : IClassFixture<We
         Assert.True(JsonNode.DeepEquals(option, saved["option"]));
     }
 
+    [Fact]
+    public async Task A_metallic_resin_floor_is_accepted()
+    {
+        var option = Sample("options.json")[0]!;
+        option["finishes"]!["floor"] = "metallicResin";
+        var room = await Post("/api/rooms", Sample("room.json"));
+        var saved = await Post($"/api/rooms/{room["id"]}/options", option);
+        Assert.True(JsonNode.DeepEquals(option, saved["option"]));
+    }
+
     [Theory]
     [InlineData("left", HttpStatusCode.Created)]
     [InlineData("right", HttpStatusCode.Created)]

@@ -18,7 +18,7 @@ public enum UnitModel
 public enum Hinge { Left, Right, Both }
 
 public enum WorktopFinish { Oak, Walnut, White, Grey, Black, PaleStone }
-public enum FloorFinish { StoneTile, DarkTile, Oak, Walnut }
+public enum FloorFinish { StoneTile, DarkTile, Oak, Walnut, MetallicResin }
 public enum SplashbackFinish { None, MetroTile, Worktop }
 
 /// <summary>A point on the floor, seen from above.</summary>

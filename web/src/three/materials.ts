@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { mistAt } from '../mist'
 import type { Finishes } from '../model'
 
 /** Steel brushed from top to bottom. */
@@ -107,7 +108,7 @@ const metro = () => texture(512, c => {
 })
 
 /** How many millimetres one repeat of each texture covers. */
-export const REPEAT = { wood: 640, floor: 400, boards: 1400, metro: 200 }
+export const REPEAT = { wood: 640, floor: 400, boards: 1400, resin: 4200, metro: 200 }
 
 /** Fine-grained pale stone with a few soft veins. */
 const paleStone = () => texture(1024, c => {
@@ -133,6 +134,25 @@ const paleStone = () => texture(1024, c => {
   }
 })
 
+let resinPicture: HTMLCanvasElement | null = null
+
+/** Dark grey resin with pale metallic mist. Kept once drawn, as it is slow to draw and every edit rebuilds the room. */
+const metallicResin = () => texture(1024, c => {
+  if (!resinPicture) {
+    resinPicture = document.createElement('canvas')
+    resinPicture.width = resinPicture.height = 1024
+    const picture = resinPicture.getContext('2d')!, pixels = picture.createImageData(1024, 1024), roll = dice(31)
+    const dark = [64, 67, 71], pale = [176, 180, 184]
+    for (let i = 0; i < 1024 * 1024; i++) {
+      const mist = mistAt((i % 1024) / 1024, Math.floor(i / 1024) / 1024), fleck = (roll() - 0.5) * (4 + mist * 10)
+      for (let part = 0; part < 3; part++) pixels.data[i * 4 + part] = dark[part] + (pale[part] - dark[part]) * mist + fleck
+      pixels.data[i * 4 + 3] = 255
+    }
+    picture.putImageData(pixels, 0, 0)
+  }
+  c.drawImage(resinPicture, 0, 0)
+})
+
 const WORKTOPS = {
   oak: { roughness: 0.45, map: () => wood([168, 122, 74], [206, 164, 112], 16) },
   walnut: { roughness: 0.4, map: () => wood([84, 54, 33], [128, 84, 54], 16) },
@@ -146,6 +166,7 @@ const FLOORS = {
   darkTile: { roughness: 0.45, repeat: REPEAT.floor, map: () => tiledFloor('#4a4b4d', '#2f3031') },
   oak: { roughness: 0.6, repeat: REPEAT.boards, map: () => wood([172, 132, 88], [204, 166, 120], 8) },
   walnut: { roughness: 0.55, repeat: REPEAT.boards, map: () => wood([88, 60, 40], [122, 86, 58], 8) },
+  metallicResin: { roughness: 0.28, repeat: REPEAT.resin, map: metallicResin },
 }
 
 export function makeMaterials(f: Finishes) {

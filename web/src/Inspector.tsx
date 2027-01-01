@@ -88,7 +88,7 @@ export function UnitEditor({ unit, locked, onChange, onCopy, onDelete }: {
 
 const choices = {
   worktop: { oak: 'Oak', walnut: 'Walnut', white: 'White stone', grey: 'Grey stone', black: 'Black stone', paleStone: 'Pale sintered stone' },
-  floor: { stoneTile: 'Stone tile', darkTile: 'Dark tile', oak: 'Oak boards', walnut: 'Walnut boards' },
+  floor: { stoneTile: 'Stone tile', darkTile: 'Dark tile', oak: 'Oak boards', walnut: 'Walnut boards', metallicResin: 'Dark grey metallic resin' },
   splashback: { none: 'None', metroTile: 'Metro tiles', worktop: 'Same as worktop' },
 }
 const doorColours = ['#f2f2ee', '#d9d4c7', '#a9b5a2', '#5f7161', '#2f4250', '#3a3a3c', '#b98d5f']
