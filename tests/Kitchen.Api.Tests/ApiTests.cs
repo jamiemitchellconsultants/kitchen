@@ -112,6 +112,7 @@ public class ApiTests(WebApplicationFactory<Program> factory) : IClassFixture<We
     [InlineData("boilerOnView")]
     [InlineData("hoodBox")]
     [InlineData("duct")]
+    [InlineData("cutOut")]
     public async Task Each_way_to_draw_an_appliance_is_accepted(string model)
     {
         var option = Sample("options.json")[0]!;
@@ -119,6 +120,21 @@ public class ApiTests(WebApplicationFactory<Program> factory) : IClassFixture<We
         var room = await Post("/api/rooms", Sample("room.json"));
         var saved = await Post($"/api/rooms/{room["id"]}/options", option);
         Assert.True(JsonNode.DeepEquals(option, saved["option"]));
+    }
+
+    [Theory]
+    [InlineData(50, HttpStatusCode.Created)]
+    [InlineData(0, HttpStatusCode.BadRequest)]
+    public async Task A_cut_out_can_have_rounded_corners(int rounding, HttpStatusCode expected)
+    {
+        var option = Sample("options.json")[0]!;
+        option["placements"]![0]!["model"] = "cutOut";
+        option["placements"]![0]!["rounding"] = rounding;
+        var room = await Post("/api/rooms", Sample("room.json"));
+        var response = await api.PostAsJsonAsync($"/api/rooms/{room["id"]}/options", option, Stop);
+        Assert.Equal(expected, response.StatusCode);
+        var body = await response.Content.ReadAsStringAsync(Stop);
+        Assert.Contains("rounding", body);
     }
 
     [Fact]

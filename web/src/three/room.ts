@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { wallsOf } from '../geometry'
 import { defaultFinishes, hasWorktop, modelOf, type DesignOption, type Placement, type Room } from '../model'
+import { circlesIn } from '../cutout'
 import { bowlOf, drainerOf, type Hole } from '../sink'
 import { splashbackPanels } from '../splashback'
 import { dropBelow, needsWorktop } from '../worktops'
@@ -91,7 +92,7 @@ export function buildRoom(room: Room, option: DesignOption): Built {
   }
 
   const units = option.placements.map((p, i) => {
-    const unit = buildUnit(p, m, holesIn(p, option.placements, bowlOf), holesIn(p, option.placements, drainerOf), worktopsBeside(p, option.placements), needsWorktop(p, option.placements), dropBelow(p, option.placements))
+    const unit = buildUnit(p, m, holesIn(p, option.placements, bowlOf), circlesIn(p, option.placements), holesIn(p, option.placements, drainerOf), worktopsBeside(p, option.placements), needsWorktop(p, option.placements), dropBelow(p, option.placements))
     unit.userData.placement = i
     group.add(unit)
     return unit

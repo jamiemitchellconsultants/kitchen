@@ -1,6 +1,7 @@
 import { useRef, type KeyboardEvent, type PointerEvent } from 'react'
+import { roundedCorners } from './cutout'
 import { clearZone, fromWall, unitsAt, wallsOf, type Point } from './geometry'
-import { modelOf, type Placement, type Room } from './model'
+import { isInset, modelOf, type Placement, type Room } from './model'
 import { snap } from './snap'
 
 type Props = {
@@ -75,7 +76,8 @@ export function PlanView({ room, placements, selected, problems, hideWallUnits, 
   }
 
   // Draw from the floor up, so that wall units sit on top of base units.
-  const order = placements.map((_, i) => i).sort((a, b) => placements[a].elevation - placements[b].elevation)
+  const order = placements.map((_, i) => i).sort((a, b) => placements[a].elevation - placements[b].elevation
+    || Number(isInset(placements[a])) - Number(isInset(placements[b])))
 
   return (
     <svg
@@ -115,14 +117,17 @@ export function PlanView({ room, placements, selected, problems, hideWallUnits, 
         return (
           <g key={i} className={classes.join(' ')} transform={`translate(${p.x} ${-p.y}) rotate(${-p.rotation})`} onPointerDown={e => start(e, i)}>
             <title>{p.label}</title>
+            {modelOf(p) === 'cutOut' ? <circle r={Math.min(p.width, p.depth) / 2} /> : <>
             <rect x={-p.width / 2} y={-p.depth / 2} width={p.width} height={p.depth} />
             <line className="front" x1={-p.width / 2 + 20} x2={p.width / 2 - 20} y1={-p.depth / 2 + 25} y2={-p.depth / 2 + 25} />
             <text transform={`rotate(${p.rotation > 90 && p.rotation <= 270 ? 180 : 0})`} y={p.elevation >= 1000 ? 95 : 25}>
               {p.label.length * 48 > p.width ? p.label.slice(0, Math.max(3, Math.floor(p.width / 52))) + '…' : p.label}
             </text>
+            </>}
           </g>
         )
       })}
+      {placements.filter(p => p.rounding).flatMap(p => roundedCorners(p, placements)).map((corner, i) => <polygon key={i} className="gone" points={path(corner)} />)}
     </svg>
   )
 }

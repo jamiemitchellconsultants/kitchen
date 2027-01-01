@@ -43,8 +43,9 @@ An option has a `name`, `notes`, a list of `placements` and, if you like, `finis
 | `x`, `y` | The **centre** of its footprint |
 | `elevation` | Height of its underside, 0 for anything on the floor |
 | `rotation` | From 0 up to, but not including, 360. At 0 its back faces down the page, against wall 0 of the example. |
-| `model` | Optional. What to draw it as: `doors`, `drawers`, `worktop`, `sink`, `sinkUndermount`, `hob`, `hobInduction`, `hobTwoBurner`, `hobWok`, `hobMixed`, `oven`, `cooker`, `hood`, `hoodBox`, `duct`, `fridgeFreezer`, `fridgeFreezerSteel`, `dishwasher`, `washer`, `boiler`, `boilerOnView`, `table` or `chair` |
+| `model` | Optional. What to draw it as: `doors`, `drawers`, `worktop`, `sink`, `sinkUndermount`, `hob`, `hobInduction`, `hobTwoBurner`, `hobWok`, `hobMixed`, `oven`, `cooker`, `hood`, `hoodBox`, `duct`, `fridgeFreezer`, `fridgeFreezerSteel`, `dishwasher`, `washer`, `boiler`, `boilerOnView`, `table`, `chair` or `cutOut` |
 | `hinge` | Optional, for things with doors. The side they are hinged as you face them: `left`, `right`, or `both` for a pair that opens from the middle. Without it, doors up to 650 wide are hinged on the left and wider ones are a pair. |
+| `rounding` | Optional, for `cutOut`. The radius where the worktop's straight edges turn into the hole. Without it, they meet at a point. |
 | `product` | Optional. The real product chosen: its `name`, and if known its `price` in pounds and `url`. It is a copy, so changing your list of products doesn't change a design. |
 
 In a rectangular room drawn as above, units backing onto walls 0, 1, 2 and 3 have rotations 0, 90, 180 and 270.
@@ -57,6 +58,7 @@ and `hobWok` are narrow gas modules to put side by side, and `hobMixed` has one 
 `fridgeFreezer` is built in behind doors that match the units, and `fridgeFreezerSteel` is freestanding with no handles.
 `hood` has a sloping canopy and `hoodBox` a flat one. `duct` is a round pipe that runs along its width.
 `boiler` is in a cupboard, and `boilerOnView` is the boiler itself, with its flue and pipes.
+`cutOut` is a round hole through the worktops it is over, as wide as the placement. Where it hangs over an edge, it takes a bite out of it.
 
 `finishes` has these fields. The first five rows are required if it is there, and the rest are optional:
 

@@ -11,7 +11,7 @@ public enum UnitKind { Base, Wall, Tall, Worktop, Appliance }
 public enum UnitModel
 {
     Doors, Drawers, Worktop, Sink, SinkUndermount, Hob, HobInduction, HobTwoBurner, HobWok, HobMixed, Oven, Cooker, Hood, HoodBox, Duct,
-    FridgeFreezer, FridgeFreezerSteel, Dishwasher, Washer, Boiler, BoilerOnView, Table, Chair,
+    FridgeFreezer, FridgeFreezerSteel, Dishwasher, Washer, Boiler, BoilerOnView, Table, Chair, CutOut,
 }
 
 /// <summary>Which side a door is hinged as you face it. Both is a pair that opens from the middle.</summary>
@@ -43,13 +43,15 @@ public record Room(
 /// <summary>
 /// A cabinet or appliance in the room. X and Y are the centre of its footprint and Elevation is the
 /// height of its underside. At rotation 0 its back faces -Y; rotation is anticlockwise in degrees.
-/// Without a Model, it is drawn as the plainest unit of its kind. Hinge only matters for things with doors.
+/// Without a Model, it is drawn as the plainest unit of its kind. Hinge only matters for things with doors,
+/// and Rounding for round cut-outs.
 /// </summary>
 public record Placement(
     UnitKind Kind, string Label,
     int Width, int Depth, int Height,
     int X, int Y, int Elevation, double Rotation,
-    UnitModel? Model = null, ChosenProduct? Product = null, Hinge? Hinge = null);
+    UnitModel? Model = null, ChosenProduct? Product = null, Hinge? Hinge = null,
+    int? Rounding = null);
 
 /// <summary>The real product chosen for a placement, as it was when chosen. The price is in pounds.</summary>
 public record ChosenProduct(string Name, decimal? Price = null, string? Url = null);

@@ -22,7 +22,7 @@ export type Room = {
 export type UnitKind = 'base' | 'wall' | 'tall' | 'worktop' | 'appliance'
 export type UnitModel =
   | 'doors' | 'drawers' | 'worktop' | 'sink' | 'sinkUndermount' | 'hob' | 'hobInduction' | 'hobTwoBurner' | 'hobWok' | 'hobMixed' | 'oven' | 'cooker' | 'hood' | 'hoodBox' | 'duct'
-  | 'fridgeFreezer' | 'fridgeFreezerSteel' | 'dishwasher' | 'washer' | 'boiler' | 'boilerOnView' | 'table' | 'chair'
+  | 'fridgeFreezer' | 'fridgeFreezerSteel' | 'dishwasher' | 'washer' | 'boiler' | 'boilerOnView' | 'table' | 'chair' | 'cutOut'
 
 /** The side a door is hinged as you face it. `both` is a pair that opens from the middle. */
 export type Hinge = 'left' | 'right' | 'both'
@@ -39,6 +39,8 @@ export type Placement = {
   rotation: number
   model?: UnitModel
   hinge?: Hinge
+  /** The radius where a worktop's edges turn into a round cut-out. */
+  rounding?: number
   /** The real product chosen, as it was when chosen. */
   product?: { name: string; price?: number; url?: string }
 }
@@ -110,5 +112,5 @@ export const hasWorktop = (p: Placement) =>
 
 export const isHood = (model: UnitModel) => model === 'hood' || model === 'hoodBox'
 
-/** Sinks and hobs are set into the worktop and unit beneath them. */
-export const isInset = (p: Placement) => /^(sink|hob)/.test(modelOf(p))
+/** Sinks, hobs and round cut-outs are set into the worktop and unit beneath them. */
+export const isInset = (p: Placement) => /^(sink|hob|cutOut)/.test(modelOf(p))

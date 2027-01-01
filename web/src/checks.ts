@@ -1,4 +1,5 @@
 import { clearZone, footprint, outsideBy, overlapDepth, shadow, wallsOf } from './geometry'
+import { areaOf, aroundCircles, circlesIn } from './cutout'
 import { hasWorktop, isHood, isInset, modelOf, type Placement, type Room } from './model'
 
 export type Problem = { message: string; placements: number[] }
@@ -63,7 +64,7 @@ export function priceOf(placements: Placement[]) {
   const prices = placements.map(p => p.product?.price)
   return {
     price: prices.reduce<number>((sum, p) => sum + Math.round((p ?? 0) * 100), 0) / 100,
-    unpriced: placements.filter((p, i) => prices[i] === undefined && !['table', 'chair'].includes(modelOf(p))).length,
+    unpriced: placements.filter((p, i) => prices[i] === undefined && !['table', 'chair', 'cutOut'].includes(modelOf(p))).length,
   }
 }
 
@@ -72,7 +73,9 @@ export function figuresFor(room: Room, placements: Placement[]): Figures {
   const storage = (kind: Placement['kind']) =>
     placements.filter(p => p.kind === kind && ['doors', 'drawers'].includes(modelOf(p))).reduce((sum, p) => sum + p.width, 0)
   const area = (ps: Placement[]) => ps.reduce((sum, p) => sum + (p.width * p.depth) / 1e6, 0)
-  const surface = area(placements.filter(p => hasWorktop(p) || p.kind === 'worktop')) - area(placements.filter(isInset))
+  const tops = placements.filter(p => hasWorktop(p) || p.kind === 'worktop')
+  const left = tops.reduce((sum, p) => sum + areaOf(aroundCircles({ s: [0, p.width], d: [0, p.depth] }, circlesIn(p, placements))), 0) / 1e6
+  const surface = left - area(placements.filter(p => isInset(p) && modelOf(p) !== 'cutOut'))
   return {
     baseStorage: storage('base'), wallStorage: storage('wall'), tallStorage: storage('tall'),
     worktop: Math.max(0, surface), problems: findProblems(room, placements).length,

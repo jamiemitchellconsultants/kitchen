@@ -82,6 +82,7 @@ public static class Validation
             errors.Position($"placements[{i}].x", p.X);
             errors.Position($"placements[{i}].y", p.Y);
             errors.NotNegative($"placements[{i}].elevation", p.Elevation);
+            if (p.Rounding is { } rounding) errors.Size($"placements[{i}].rounding", rounding);
             if (p.Product is { } product)
                 errors.Product($"placements[{i}].product.", product.Name, product.Price, product.Url);
             if (p.Rotation is not (>= 0 and < 360))

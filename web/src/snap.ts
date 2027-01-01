@@ -9,7 +9,7 @@ const GRID = 10
 export function snap(room: Room, moving: Placement, x: number, y: number, others: Placement[]): Placement {
   const free = { ...moving, x: Math.round(x / GRID) * GRID, y: Math.round(y / GRID) * GRID }
   const model = modelOf(moving)
-  if (model === 'chair') return free
+  if (model === 'chair' || model === 'cutOut') return free
 
   const near = wallsOf(room)
     .map(wall => ({ wall, at: toWall(wall, { x, y }) }))
