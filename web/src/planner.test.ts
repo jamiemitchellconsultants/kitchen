@@ -2,9 +2,10 @@ import { describe, expect, it } from 'vitest'
 import sampleOptions from '../../samples/options.json'
 import sampleRoom from '../../samples/room.json'
 import { catalogue, makePlacement } from './catalogue'
-import { figuresFor, findProblems } from './checks'
-import { footprint, outsideBy, overlapDepth, wallsOf } from './geometry'
-import type { DesignOption, Placement, Room } from './model'
+import { figuresFor, findProblems, priceOf } from './checks'
+import { footprint, outsideBy, overlapDepth, unitsAt, wallsOf } from './geometry'
+import type { DesignOption, Placement, Product, Room } from './model'
+import { guessItem, money, placeProduct, replaceWith } from './products'
 import { snap } from './snap'
 
 const room = sampleRoom as Room
@@ -117,5 +118,61 @@ describe('catalogue', () => {
     expect(sink.elevation + sink.height).toBe(922)
     const hood = add('Hood', 600, existing)
     expect([hood.elevation, hood.elevation + hood.height]).toEqual([1667, 2400])
+  })
+})
+
+describe('selecting', () => {
+  it('lists what is under a point from the top down', () => {
+    const oven = add('Oven', 600), stack = [oven, add('Hood', 600, [oven]), add('Hob', 590, [oven]), unit({ x: 9000 })]
+    expect(unitsAt(stack, { x: 2000, y: 1500 })).toEqual([1, 2, 0])
+  })
+
+  it('allows for turned units', () => {
+    const turned = [unit({ x: 0, y: 0, width: 1000, depth: 200, rotation: 90 })]
+    expect(unitsAt(turned, { x: 0, y: 450 })).toEqual([0])
+    expect(unitsAt(turned, { x: 450, y: 0 })).toEqual([])
+  })
+})
+
+describe('products', () => {
+  const oven: Product = { name: 'Made-up oven', kind: 'appliance', model: 'oven', width: 594, depth: 548, height: 595, price: 349.99, url: 'https://shop.example/oven' }
+  const cabinet: Product = { name: 'Made-up base unit', kind: 'base', model: 'doors', width: 600, depth: 616, height: 880, price: 82 }
+
+  it.each([
+    ['METRO 60cm sink base unit', 'Base unit'],
+    ['White 3 drawer base unit, 600mm', 'Drawers'],
+    ['Built-in electric single oven', 'Oven'],
+    ['Oven housing tall unit', 'Tall larder'],
+    ['Wall cabinet with 2 doors', 'Wall unit'],
+    ['Range cooker with gas hob', 'Cooker'],
+    ['Integrated 50/50 fridge freezer', 'Fridge freezer'],
+    ['1.5 bowl stainless steel sink', 'Sink'],
+    ['Chimney cooker hood', 'Hood'],
+    ['Free-standing washer dryer', 'Washing machine'],
+  ])('works out what %s is', (name, type) => expect(guessItem(name)?.name).toBe(type))
+
+  it('does not guess when the name says nothing', () => expect(guessItem('HBX-500 black')).toBeNull())
+
+  it('leaves a built-in oven the whole of its gap, so the worktop stays level', () => {
+    const before = add('Oven', 600)
+    const after = replaceWith(oven, before, [], 2400)
+    expect(after).toMatchObject({ width: 600, depth: 600, height: 870, x: before.x, y: before.y, product: { price: 349.99 } })
+    expect(placeProduct(oven, { x: 0, y: 0 }, [], 2400)).toMatchObject({ width: 600, height: 870, elevation: 0 })
+  })
+
+  it('keeps the back of a replaced unit against its wall', () => {
+    for (const [rotation, x, y] of [[0, 1000, 300], [90, 3700, 1000], [180, 1000, 2700], [270, 300, 1000]]) {
+      const after = replaceWith(cabinet, unit({ x, y, rotation }), [], 2400)
+      expect(after).toMatchObject({ width: 600, depth: 616, height: 870, elevation: 0, rotation })
+      const reach = { 0: after.y - 308, 90: after.x + 308, 180: after.y + 308, 270: after.x - 308 }[rotation]
+      expect(reach).toBe({ 0: 0, 90: 4000, 180: 3000, 270: 0 }[rotation])
+    }
+  })
+
+  it('adds up prices, and counts what has none', () => {
+    const ps = [unit({ product: { name: 'A', price: 0.1 } }), unit({ product: { name: 'B', price: 0.2 } }), unit({ product: { name: 'C' } }), unit(), add('Chair', 450)]
+    expect(priceOf(ps)).toEqual({ price: 0.3, unpriced: 2 })
+    expect(money(1234.5)).toBe('£1,234.50')
+    expect(money(82)).toBe('£82')
   })
 })

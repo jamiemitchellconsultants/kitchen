@@ -1,0 +1,268 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using AngleSharp.Dom;
+using AngleSharp.Html.Parser;
+
+namespace Kitchen.Api;
+
+/// <summary>What could be read about a product. Anything not found, or not certain enough, is null.</summary>
+public record ProductDetails(
+    string? Name = null, decimal? Price = null,
+    int? Width = null, int? Depth = null, int? Height = null,
+    string? Image = null, string? Url = null);
+
+/// <summary>
+/// Reads a shop's product page. It uses the data shops publish for search engines first, then the wording
+/// on the page. A wrong size is worse than a missing one, so it skips sizes for packaging, cut-outs and parts.
+/// </summary>
+public static partial class ProductReader
+{
+    public static ProductDetails ReadPage(Stream html, Uri address)
+    {
+        var page = new HtmlParser().ParseDocument(html);
+        var product = new ProductDetails(Url: address.AbsoluteUri);
+        var listed = new StringBuilder();
+
+        foreach (var script in page.QuerySelectorAll("script[type='application/ld+json']"))
+        {
+            try
+            {
+                using var json = JsonDocument.Parse(script.TextContent,
+                    new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
+                if (FindProduct(json.RootElement) is not { } found) continue;
+                product = Merge(product, FromData(found, listed));
+            }
+            catch (JsonException)
+            {
+                // Shops do publish broken data. The rest of the page may still be readable.
+            }
+        }
+
+        string? Meta(string name) =>
+            page.QuerySelector($"meta[property='{name}'], meta[name='{name}']")?.GetAttribute("content");
+        var currency = Meta("product:price:currency") ?? Meta("og:price:currency");
+        product = Merge(product, new ProductDetails(
+            Name: Tidy(Meta("og:title") ?? page.QuerySelector("h1")?.TextContent ?? page.Title),
+            Price: currency is null or "GBP" ? Money(Meta("product:price:amount") ?? Meta("og:price:amount")) : null,
+            Image: Meta("og:image")));
+
+        product = Merge(product, Sizes(listed.ToString()));
+        product = Merge(product, ReadText(page.Body is { } body ? TextOf(body) : ""));
+        product = Merge(product, WidthFromName(product.Name));
+        return product with { Image = WebAddress(product.Image, address) };
+    }
+
+    /// <summary>Reads the text of a page, as copied from a browser. It can't tell which line is the name.</summary>
+    public static ProductDetails ReadText(string text) =>
+        Sizes(text) with { Price = Money(PriceLine().Match(text) is { Success: true } m ? m.Groups[1].Value : null) };
+
+    private static ProductDetails Merge(ProductDetails a, ProductDetails b) => new(
+        a.Name ?? b.Name, a.Price ?? b.Price, a.Width ?? b.Width, a.Depth ?? b.Depth, a.Height ?? b.Height,
+        a.Image ?? b.Image, a.Url ?? b.Url);
+
+    // ---- Structured data ----
+
+    private static JsonElement? FindProduct(JsonElement e)
+    {
+        if (e.ValueKind == JsonValueKind.Array)
+            return e.EnumerateArray().Select(FindProduct).FirstOrDefault(found => found is not null);
+        if (e.ValueKind != JsonValueKind.Object) return null;
+        if (e.TryGetProperty("@type", out var type) && Strings(type).Any(t => t.EndsWith("Product", StringComparison.Ordinal)))
+            return e;
+        foreach (var inside in (string[])["@graph", "mainEntity"])
+            if (e.TryGetProperty(inside, out var value) && FindProduct(value) is { } found) return found;
+        return null;
+    }
+
+    private static ProductDetails FromData(JsonElement p, StringBuilder listed)
+    {
+        foreach (var property in Each(p, "additionalProperty"))
+            listed.AppendLine($"{Text(property, "name")}: {Text(property, "value")} {Text(property, "unitText")}");
+
+        return new ProductDetails(
+            Tidy(Text(p, "name")), Price(p),
+            Length(p, "width"), Length(p, "depth"), Length(p, "height"),
+            Each(p, "image").Select(i => i.ValueKind == JsonValueKind.Object ? Text(i, "url") ?? Text(i, "contentUrl") : AsText(i))
+                .FirstOrDefault(i => i is not null));
+    }
+
+    private static decimal? Price(JsonElement product)
+    {
+        foreach (var offer in Each(product, "offers"))
+        {
+            if (Text(offer, "priceCurrency") is { } currency && currency != "GBP") continue;
+            if (Money(Text(offer, "price") ?? Text(offer, "lowPrice")) is { } price) return price;
+            foreach (var part in Each(offer, "priceSpecification").Concat(Each(offer, "offers")))
+                if (Text(part, "priceCurrency") is null or "GBP" && Money(Text(part, "price")) is { } inner) return inner;
+        }
+        return null;
+    }
+
+    private static int? Length(JsonElement product, string name)
+    {
+        foreach (var e in Each(product, name))
+        {
+            var text = e.ValueKind == JsonValueKind.Object ? Text(e, "value") : AsText(e);
+            var unit = e.ValueKind == JsonValueKind.Object ? Text(e, "unitCode") ?? Text(e, "unitText") : null;
+            if (text is null || WithUnit().Match(text) is not { Success: true } m) continue;
+            var found = m.Groups["unit"].Success ? m.Groups["unit"].Value : unit;
+            if (found is not null && Millimetres(m.Groups["n"].Value, found) is { } length) return length;
+        }
+        return null;
+    }
+
+    private static IEnumerable<JsonElement> Each(JsonElement e, string name)
+    {
+        if (e.ValueKind != JsonValueKind.Object || !e.TryGetProperty(name, out var value)) return [];
+        return value.ValueKind == JsonValueKind.Array ? value.EnumerateArray() : [value];
+    }
+
+    private static IEnumerable<string> Strings(JsonElement e) =>
+        (e.ValueKind == JsonValueKind.Array ? e.EnumerateArray() : Enumerable.Repeat(e, 1)).Select(AsText).OfType<string>();
+
+    private static string? Text(JsonElement e, string name) => Each(e, name).Select(AsText).FirstOrDefault();
+
+    private static string? AsText(JsonElement e) => e.ValueKind switch
+    {
+        JsonValueKind.String => e.GetString(),
+        JsonValueKind.Number => e.GetRawText(),
+        _ => null,
+    };
+
+    // ---- Wording ----
+
+    private static ProductDetails Sizes(string text)
+    {
+        foreach (var triple in (Regex[])[LetterFirst(), LetterLast()])
+            foreach (Match m in triple.Matches(text))
+            {
+                if (AboutSomethingElse(text, m.Index)) continue;
+                var letters = m.Groups["d"].Captures.Select(c => char.ToUpperInvariant(c.Value[0])).ToList();
+                if (letters.Distinct().Count() != 3) continue;
+                var numbers = m.Groups["n"].Captures.Select(c => c.Value).ToList();
+                // One unit usually covers all three. With none at all, only centimetres give sizes this small.
+                var unit = m.Groups["unit"].Captures.LastOrDefault()?.Value
+                    ?? (numbers.All(n => decimal.Parse(n, CultureInfo.InvariantCulture) < 250) ? "cm" : "mm");
+                int? Of(char letter) => Millimetres(numbers[letters.IndexOf(letter)], unit);
+                return new ProductDetails(Width: Of('W'), Depth: Of('D'), Height: Of('H'));
+            }
+
+        return new ProductDetails(Width: Labelled(text, "width"), Depth: Labelled(text, "depth"), Height: Labelled(text, "height"));
+    }
+
+    private static int? Labelled(string text, string dimension)
+    {
+        var all = LabelledSize().Matches(text)
+            .Where(m => m.Groups["what"].Value.Equals(dimension, StringComparison.OrdinalIgnoreCase)
+                && !AboutSomethingElse(text, m.Index)).ToList();
+        // "Width (mm)" followed by a bare number may be a list of the sizes on sale, so prefer "60 cm".
+        var best = all.FirstOrDefault(m => m.Groups["unit"].Success) ?? all.FirstOrDefault(m => m.Groups["labelUnit"].Success);
+        return best is null ? null
+            : Millimetres(best.Groups["n"].Value, best.Groups["unit"].Success ? best.Groups["unit"].Value : best.Groups["labelUnit"].Value);
+    }
+
+    private static ProductDetails WidthFromName(string? name) =>
+        new(Width: name is not null && WidthInName().Match(name) is { Success: true } m
+            ? Millimetres(m.Groups["n"].Value, m.Groups["unit"].Value) : null);
+
+    /// <summary>Whether the nearest heading before a size says it is for the box it comes in, or the hole it goes in.</summary>
+    private static bool AboutSomethingElse(string text, int at)
+    {
+        var lines = text[Math.Max(0, at - 400)..at].Split('\n');
+        if (SomethingElse().IsMatch(lines[^1])) return true;
+        // Skip back over the other sizes in the same list, to what it is a list of.
+        var heading = lines.SkipLast(1).LastOrDefault(l => !string.IsNullOrWhiteSpace(l) && !l.Any(char.IsAsciiDigit)
+            && !JustALabel().IsMatch(l));
+        return heading is { Length: < 80 } && SomethingElse().IsMatch(heading);
+    }
+
+    private static string TextOf(INode body)
+    {
+        var text = new StringBuilder();
+        void Walk(INode node)
+        {
+            foreach (var child in node.ChildNodes)
+            {
+                if (child is IText t) text.Append(Spaces().Replace(t.Data, " "));
+                else if (child is IElement e && e.LocalName is not ("script" or "style" or "noscript" or "template" or "svg"))
+                {
+                    var inline = e.LocalName is "span" or "b" or "strong" or "em" or "i" or "a" or "sup" or "sub" or "small" or "font";
+                    if (!inline) text.Append('\n');
+                    Walk(e);
+                    if (!inline) text.Append('\n');
+                }
+            }
+        }
+        Walk(body);
+        return BlankLines().Replace(text.ToString(), "\n");
+    }
+
+    // ---- Values ----
+
+    private static int? Millimetres(string number, string unit)
+    {
+        if (!decimal.TryParse(number.Replace(",", ""), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var n)) return null;
+        decimal? scale = unit.Trim().ToLowerInvariant() switch
+        {
+            "mm" or "mmt" or "millimetres" or "millimeters" => 1,
+            "cm" or "cmt" or "centimetres" or "centimeters" => 10,
+            "m" or "mtr" or "metres" or "meters" => 1000,
+            "in" or "inh" or "inches" => 25.4m,
+            _ => null,
+        };
+        return n * scale is >= 1 and <= 10_000 and var mm ? (int)Math.Round(mm, MidpointRounding.AwayFromZero) : null;
+    }
+
+    private static decimal? Money(string? text) =>
+        decimal.TryParse(text?.Replace("£", "").Replace(",", "").Trim(), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var price)
+        && price is > 0 and <= Validation.MaxPrice ? Math.Round(price, 2) : null;
+
+    private static string? Tidy(string? name)
+    {
+        name = Spaces().Replace(name ?? "", " ").Trim();
+        return name.Length == 0 ? null : name.Length <= 200 ? name : name[..200].TrimEnd();
+    }
+
+    private static string? WebAddress(string? text, Uri page) =>
+        text is not null && Uri.TryCreate(page, text, out var uri) && Validation.IsWebAddress(uri.AbsoluteUri) ? uri.AbsoluteUri : null;
+
+    private const string Number = @"(?<n>\d{1,5}(?:\.\d+)?)";
+    private const string Unit = @"(?:\s*(?<unit>mm|cm|m)\b)?";
+    private const string First = @"\(?\b(?<d>[HWD])\)?\s*[:=]?\s*" + Number + Unit;
+    private const string Last = Number + Unit + @"\s*\(?(?<d>[HWD])\b\)?";
+    private const string By = @"\s*[x×*,]\s*";
+
+    [GeneratedRegex(First + By + First + By + First, RegexOptions.IgnoreCase)]
+    private static partial Regex LetterFirst();
+
+    [GeneratedRegex(@"(?<![\d.])" + Last + By + Last + By + Last, RegexOptions.IgnoreCase)]
+    private static partial Regex LetterLast();
+
+    // Only at the start of a line, so that "Frame, depth 60 cm" is not taken for the depth.
+    [GeneratedRegex(@"^[\s•*·-]*(?:(?:product|overall|total|assembled|external|unit|cabinet|maximum|max\.?)\s+)?(?<what>width|depth|height)\s*(?:\((?<labelUnit>mm|cm|m)\))?\s*[:|-]?\s*(?<n>\d{1,2},\d{3}|\d{1,5}(?:\.\d+)?)(?:\s*(?<unit>mm|cm|m)\b)?",
+        RegexOptions.IgnoreCase | RegexOptions.Multiline)]
+    private static partial Regex LabelledSize();
+
+    [GeneratedRegex(@"^\s*(?<n>\d{1,5}(?:\.\d+)?)\s*(?<unit>mm|cm|m|in)?\b", RegexOptions.IgnoreCase)]
+    private static partial Regex WithUnit();
+
+    [GeneratedRegex(@"(?<![\dx×.]\s*)\b(?<n>\d{2,4})\s*(?<unit>mm|cm)\b(?!\s*[x×])", RegexOptions.IgnoreCase)]
+    private static partial Regex WidthInName();
+
+    [GeneratedRegex(@"packag|packed|\bbox|apertur|cut-?\s?out|niche|recess|installation|space needed|\bbowl|cavity", RegexOptions.IgnoreCase)]
+    private static partial Regex SomethingElse();
+
+    [GeneratedRegex(@"^\W*(?:width|depth|height|length|weight)\W*(?:\((?:mm|cm|m|kg)\))?\W*$", RegexOptions.IgnoreCase)]
+    private static partial Regex JustALabel();
+
+    [GeneratedRegex(@"^\s*(?:price|now|only)?\s*:?\s*£\s?((?>\d{1,3}(?:,\d{3})+(?:\.\d{2})?|\d+(?:\.\d{2})?))(?!\s*(?:off|deposit|per|a month|/))", RegexOptions.IgnoreCase | RegexOptions.Multiline)]
+    private static partial Regex PriceLine();
+
+    [GeneratedRegex(@"\s+")]
+    private static partial Regex Spaces();
+
+    [GeneratedRegex(@"\s*\n\s*")]
+    private static partial Regex BlankLines();
+}

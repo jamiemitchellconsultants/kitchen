@@ -99,3 +99,12 @@ export function clearZone(wall: Wall, opening: Opening): Point[] {
   const [a, b] = [opening.offset, opening.offset + opening.width]
   return [fromWall(wall, a, 0), fromWall(wall, b, 0), fromWall(wall, b, depth), fromWall(wall, a, depth)]
 }
+
+/** The units over a point on the plan, highest first. */
+export function unitsAt(placements: Placement[], at: Point): number[] {
+  return placements.map((p, i) => ({ p, i })).filter(({ p }) => {
+    const angle = (p.rotation * Math.PI) / 180, x = at.x - p.x, y = at.y - p.y
+    return Math.abs(x * Math.cos(angle) + y * Math.sin(angle)) <= p.width / 2
+      && Math.abs(y * Math.cos(angle) - x * Math.sin(angle)) <= p.depth / 2
+  }).sort((a, b) => b.p.elevation - a.p.elevation || b.i - a.i).map(({ i }) => i)
+}

@@ -1,6 +1,6 @@
 import { hasWorktop, WORKTOP_THICKNESS, type Placement, type UnitKind, type UnitModel } from './model'
 
-type Item = {
+export type Item = {
   name: string
   kind: UnitKind
   model: UnitModel
@@ -11,7 +11,7 @@ type Item = {
   place: 'floor' | 'inset' | { above: number }
 }
 
-/** Generic units in common UK sizes. Real products come with the product finder. */
+/** Generic units in common UK sizes, to plan with before choosing real products. */
 export const catalogue: Item[] = [
   { name: 'Base unit', kind: 'base', model: 'doors', widths: [600, 300, 400, 500, 800, 1000], depth: 600, height: 870, place: 'floor' },
   { name: 'Drawers', kind: 'base', model: 'drawers', widths: [600, 400, 500, 800, 1000], depth: 600, height: 870, place: 'floor' },

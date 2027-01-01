@@ -44,6 +44,7 @@ An option has a `name`, `notes`, a list of `placements` and, if you like, `finis
 | `elevation` | Height of its underside, 0 for anything on the floor |
 | `rotation` | From 0 up to, but not including, 360. At 0 its back faces down the page, against wall 0 of the example. |
 | `model` | Optional. What to draw it as: `doors`, `drawers`, `worktop`, `sink`, `hob`, `oven`, `cooker`, `hood`, `fridgeFreezer`, `dishwasher`, `washer`, `boiler`, `table` or `chair` |
+| `product` | Optional. The real product chosen: its `name`, and if known its `price` in pounds and `url`. It is a copy, so changing your list of products doesn't change a design. |
 
 In a rectangular room drawn as above, units backing onto walls 0, 1, 2 and 3 have rotations 0, 90, 180 and 270.
 
@@ -59,6 +60,15 @@ own, set into whatever is beneath it.
 | `worktop` | `oak`, `walnut`, `white`, `grey` or `black` |
 | `floor` | `stoneTile`, `darkTile`, `oak` or `walnut` |
 | `splashback` | `none`, `metroTile` or `worktop` |
+
+## Product
+
+Your list of real products is kept apart from rooms and options, at `/api/products`. Each has a `name`, a
+`kind` and `model` as above, and its own `width`, `depth` and `height`. `price` (in pounds), `url` and `image`
+are optional.
+
+Using a product in a design doesn't always give the placement the same size. A built-in oven takes up the
+whole of its 600 mm gap, and a base unit's feet are adjusted to keep the worktop level.
 
 ## Kitchen files
 

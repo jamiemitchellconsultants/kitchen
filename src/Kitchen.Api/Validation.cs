@@ -44,6 +44,22 @@ public static class Validation
         return errors.ToDictionary();
     }
 
+    public const decimal MaxPrice = 1_000_000;
+
+    public static bool IsWebAddress(string? text) =>
+        text is { Length: <= 2000 } && Uri.TryCreate(text, UriKind.Absolute, out var uri) && uri.Scheme is ("http" or "https");
+
+    public static Dictionary<string, string[]> Check(Product product)
+    {
+        var errors = new Errors();
+        errors.Product("", product.Name, product.Price, product.Url);
+        errors.Size("width", product.Width);
+        errors.Size("depth", product.Depth);
+        errors.Size("height", product.Height);
+        errors.WebAddress("image", product.Image);
+        return errors.ToDictionary();
+    }
+
     public static Dictionary<string, string[]> Check(DesignOption option)
     {
         var errors = new Errors();
@@ -65,6 +81,8 @@ public static class Validation
             errors.Position($"placements[{i}].x", p.X);
             errors.Position($"placements[{i}].y", p.Y);
             errors.NotNegative($"placements[{i}].elevation", p.Elevation);
+            if (p.Product is { } product)
+                errors.Product($"placements[{i}].product.", product.Name, product.Price, product.Url);
             if (p.Rotation is not (>= 0 and < 360))
                 errors.Add($"placements[{i}].rotation", "Must be at least 0 and less than 360.");
         }
@@ -181,6 +199,18 @@ public static class Validation
         {
             if (string.IsNullOrWhiteSpace(value) || value.Length > 200)
                 Add(field, "Must be 1 to 200 characters.");
+        }
+
+        public void Product(string at, string name, decimal? price, string? url)
+        {
+            Name($"{at}name", name);
+            if (price is < 0 or > MaxPrice) Add($"{at}price", $"Must be from 0 to {MaxPrice}.");
+            WebAddress($"{at}url", url);
+        }
+
+        public void WebAddress(string field, string? value)
+        {
+            if (value is not null && !IsWebAddress(value)) Add(field, "Must be a web address, starting with https://.");
         }
 
         public void Colour(string field, string value)
