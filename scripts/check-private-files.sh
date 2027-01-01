@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 found=$(git ls-files | grep -iE \
-  '(^|/)(private|scans)/|\.(usdz|usda|usdc|heic|jpe?g|pem|p8|p12|key|mobileprovision|dump)$|(^|/)\.env($|\.)' \
+  '(^|/)(private|scans)/|\.(scan|room)\.json$|(^|/)Local\.xcconfig$|\.(usdz|usda|usdc|heic|jpe?g|pem|p8|p12|key|mobileprovision|dump)$|(^|/)\.env($|\.)' \
   | grep -vE '^\.env\.example$' || true)
 if [ -n "$found" ]; then
   echo "This repository is public. Remove these files from the commit:" >&2

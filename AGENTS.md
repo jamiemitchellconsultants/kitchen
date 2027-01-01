@@ -4,9 +4,14 @@ Kitchen scans a kitchen, then generates and compares design options for it. See 
 run and test it, and `docs/room-format.md` for the data format and its coordinate system.
 
 - **This repository is public.** Never commit personal information, real rooms, scans, photos, keys or
-  secrets. Rooms used in samples and tests are invented. Run `./scripts/check-private-files.sh` before committing.
+  secrets. Rooms used in samples and tests are invented. Renders of the real kitchen are allowed in
+  `docs/renders/`, as long as they show no measurements. Run `./scripts/check-private-files.sh` before committing.
 - The point is to generate options. Keep it easy to have several designs for a room and to compare them.
 - It runs for one person, on a Mac with Docker. Don't add cloud infrastructure or sign-in without being asked.
 - Lengths are whole millimetres everywhere. Convert at the edges, such as RoomPlan's metres.
 - Changes reach `main` through a pull request with passing CI.
-- If the room format changes, update `Model.cs`, `docs/room-format.md` and `samples/` together.
+- Keep GitHub Actions short. The iPhone app is not built there, so when `ios/` changes, run
+  `./scripts/check-ios.sh` on a Mac before merging and say in the pull request that it passed.
+- If the room format changes, update `Model.cs`, `docs/room-format.md`, `samples/` and
+  `ios/RoomConversion/Sources/RoomConversion/Room.swift` together.
+- In `ios/`, code that doesn't need RoomPlan belongs in the `RoomConversion` package, where it can be tested without a phone.
