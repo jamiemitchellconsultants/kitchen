@@ -68,6 +68,12 @@ export function UnitEditor({ unit, locked, onChange, onCopy, onDelete }: {
           {modelOf(unit) === 'cutOut' && (
             <NumberField label="Rounding" value={unit.rounding ?? 0} min={0} onChange={n => onChange({ ...unit, rounding: Math.round(n) || undefined })} />
           )}
+          {modelOf(unit) === 'worktop' && (['left', 'right'] as const).map(side => (
+            <NumberField key={side} label={`Round front ${side}`} value={unit.frontCorners?.[side] ?? 0} min={0} onChange={n => {
+              const corners = { ...unit.frontCorners, [side]: Math.round(n) || undefined }
+              onChange({ ...unit, frontCorners: corners.left || corners.right ? corners : undefined })
+            }} />
+          ))}
           {hinge && (
             <label>
               Hinged on

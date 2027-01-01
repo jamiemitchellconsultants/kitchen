@@ -41,6 +41,8 @@ export type Placement = {
   hinge?: Hinge
   /** The radius where a worktop's edges turn into a round cut-out. */
   rounding?: number
+  /** The radius of a worktop's front corners, as you face it. */
+  frontCorners?: { left?: number; right?: number }
   /** The real product chosen, as it was when chosen. */
   product?: { name: string; price?: number; url?: string }
 }

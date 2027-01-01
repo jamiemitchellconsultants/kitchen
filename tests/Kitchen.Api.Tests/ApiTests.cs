@@ -137,6 +137,19 @@ public class ApiTests(WebApplicationFactory<Program> factory) : IClassFixture<We
         Assert.Contains("rounding", body);
     }
 
+    [Theory]
+    [InlineData(100, HttpStatusCode.Created)]
+    [InlineData(0, HttpStatusCode.BadRequest)]
+    public async Task A_worktop_can_have_rounded_front_corners(int radius, HttpStatusCode expected)
+    {
+        var option = Sample("options.json")[0]!;
+        option["placements"]![0]!["frontCorners"] = new JsonObject { ["left"] = radius };
+        var room = await Post("/api/rooms", Sample("room.json"));
+        var response = await api.PostAsJsonAsync($"/api/rooms/{room["id"]}/options", option, Stop);
+        Assert.Equal(expected, response.StatusCode);
+        Assert.Contains("frontCorners", await response.Content.ReadAsStringAsync(Stop));
+    }
+
     [Fact]
     public async Task Gloss_fronts_without_handles_in_two_colours_are_accepted()
     {

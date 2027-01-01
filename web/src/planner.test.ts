@@ -8,7 +8,7 @@ import { defaultFinishes, frontsOf, hingeOf, type DesignOption, type Placement, 
 import { mistAt } from './mist'
 import { guessItem, money, placeProduct, replaceWith } from './products'
 import { snap } from './snap'
-import { areaOf, aroundCircles, circlesIn, roundedCorners, type Circle } from './cutout'
+import { areaOf, aroundCircles, circlesIn, roundedCorners, roundedFront, type Circle } from './cutout'
 import { dropBelow, needsWorktop } from './worktops'
 import { bowlOf, drainerOf } from './sink'
 import { splashbackPanels } from './splashback'
@@ -379,6 +379,34 @@ describe('round cut-outs', () => {
     const whole = figuresFor(room, [top]), cut = figuresFor(room, [top, { ...hole, x: 2000, y: 600 }])
     expect(whole.worktop - cut.worktop).toBeCloseTo(disc / 2 / 1e6, 3)
     expect(cut.unpriced).toBe(whole.unpriced)
+  })
+})
+
+describe('rounded worktop corners', () => {
+  const top = unit({ kind: 'worktop', model: 'worktop', width: 2000, x: 2000, elevation: 870, height: 40 })
+
+  it('are square unless a worktop says otherwise', () => {
+    expect(roundedFront(top)).toEqual([])
+    expect(roundedFront({ ...unit(), frontCorners: { left: 100 } })).toEqual([])
+  })
+
+  it('go on the side you see them on as you face the worktop', () => {
+    // A unit is measured from its right end as you face it, and out from its back.
+    const [left] = roundedFront({ ...top, frontCorners: { left: 100 } })
+    expect(left.square).toEqual({ s: [1900, 2000], d: [500, 600] })
+    expect(roundedFront({ ...top, frontCorners: { right: 80 } })[0].square).toEqual({ s: [0, 80], d: [520, 600] })
+    for (const [s, d] of left.shape.slice(1)) expect(Math.hypot(s - 1900, d - 500)).toBeCloseTo(100, 6)
+    expect(areaOf({ rects: [], shapes: [left.shape] })).toBeCloseTo((Math.PI / 4) * 100 ** 2, -2)
+  })
+
+  it('are never bigger than the worktop has room for', () => {
+    const [left, right] = roundedFront({ ...top, width: 300, frontCorners: { left: 900, right: 900 } })
+    expect([left.square.s, right.square.s]).toEqual([[150, 300], [0, 150]])
+  })
+
+  it('come off the clear worktop', () => {
+    const lost = figuresFor(room, [top]).worktop - figuresFor(room, [{ ...top, frontCorners: { left: 100 } }]).worktop
+    expect(lost).toBeCloseTo((1 - Math.PI / 4) * 0.01, 4)
   })
 })
 

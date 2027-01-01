@@ -44,14 +44,17 @@ public record Room(
 /// A cabinet or appliance in the room. X and Y are the centre of its footprint and Elevation is the
 /// height of its underside. At rotation 0 its back faces -Y; rotation is anticlockwise in degrees.
 /// Without a Model, it is drawn as the plainest unit of its kind. Hinge only matters for things with doors,
-/// and Rounding for round cut-outs.
+/// Rounding for round cut-outs and FrontCorners for worktops.
 /// </summary>
 public record Placement(
     UnitKind Kind, string Label,
     int Width, int Depth, int Height,
     int X, int Y, int Elevation, double Rotation,
     UnitModel? Model = null, ChosenProduct? Product = null, Hinge? Hinge = null,
-    int? Rounding = null);
+    int? Rounding = null, FrontCorners? FrontCorners = null);
+
+/// <summary>The radius of a worktop's front corners, as you face it. Without one, a corner is square.</summary>
+public record FrontCorners(int? Left = null, int? Right = null);
 
 /// <summary>The real product chosen for a placement, as it was when chosen. The price is in pounds.</summary>
 public record ChosenProduct(string Name, decimal? Price = null, string? Url = null);
