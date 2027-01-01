@@ -52,9 +52,12 @@ public record ChosenProduct(string Name, decimal? Price = null, string? Url = nu
 public record Finishes(
     string Doors, WorktopFinish Worktop, string Walls, FloorFinish Floor, SplashbackFinish Splashback);
 
-/// <summary>One candidate design for a room. A room can have any number of these.</summary>
+/// <summary>
+/// One candidate design for a room. A room can have any number of these. A Locked one can be copied or
+/// unlocked, but not changed or deleted.
+/// </summary>
 public record DesignOption(
-    string Name, string Notes, IReadOnlyList<Placement> Placements, Finishes? Finishes = null);
+    string Name, string Notes, IReadOnlyList<Placement> Placements, Finishes? Finishes = null, bool? Locked = null);
 
 /// <summary>A real product to use in designs, with its own size. The price is in pounds.</summary>
 public record Product(

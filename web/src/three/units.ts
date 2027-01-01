@@ -118,13 +118,11 @@ export function bowlOf(p: Placement): Hole {
   return { s: [45, 45 + width], d: [75, p.depth - 45] }
 }
 
-export type Splashback = { height: number }
-
 /**
  * Draws one placement. `holes` are sink bowls to cut through its worktop, and `neighbours` are units whose
  * own worktops its front edge must not run into, all in its own measurements.
  */
-export function buildUnit(p: Placement, m: Materials, holes: Hole[], neighbours: Hole[], splashback: Splashback | null): THREE.Group {
+export function buildUnit(p: Placement, m: Materials, holes: Hole[], neighbours: Hole[]): THREE.Group {
   const b = new Builder(p)
   const { width: w, depth: d, height: h } = p
   const model = modelOf(p)
@@ -268,11 +266,6 @@ export function buildUnit(p: Placement, m: Materials, holes: Hole[], neighbours:
   }
 
   if (hasWorktop(p)) top(h, WORKTOP_THICKNESS, 20)
-  if (splashback && m.splashback) {
-    const base = hasWorktop(p) ? h + WORKTOP_THICKNESS : h
-    const mesh = b.box(all, [0, 9], [base, base + splashback.height], m.splashback)
-    if (mesh) worldTexture(mesh, p, m.splashbackRepeat)
-  }
 
   b.group.position.set(p.x / 1000, p.elevation / 1000, -p.y / 1000)
   b.group.rotation.y = (p.rotation * Math.PI) / 180

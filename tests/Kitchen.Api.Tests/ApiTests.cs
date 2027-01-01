@@ -103,6 +103,41 @@ public class ApiTests(WebApplicationFactory<Program> factory) : IClassFixture<We
     }
 
     [Fact]
+    public async Task A_locked_option_can_only_be_unlocked_or_copied()
+    {
+        var room = await Post("/api/rooms", Sample("room.json"));
+        var option = await Post($"/api/rooms/{room["id"]}/options", Sample("options.json")[0]!);
+        var url = $"/api/options/{option["id"]}";
+        JsonNode Version(bool locked, bool moved)
+        {
+            var version = option["option"]!.DeepClone();
+            if (locked) version["locked"] = true;
+            if (moved) version["placements"]![0]!["x"] = 350;
+            return version;
+        }
+
+        (await api.PutAsJsonAsync(url, Version(locked: true, moved: false), Stop)).EnsureSuccessStatusCode();
+
+        foreach (var locked in new[] { true, false })
+        {
+            var refused = await api.PutAsJsonAsync(url, Version(locked, moved: true), Stop);
+            Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+            Assert.Contains("is locked", await refused.Content.ReadAsStringAsync(Stop));
+        }
+        Assert.Equal(HttpStatusCode.Conflict, (await api.DeleteAsync(url, Stop)).StatusCode);
+        var after = await api.GetFromJsonAsync<JsonNode>(url, Stop);
+        Assert.True(JsonNode.DeepEquals(Version(locked: true, moved: false), after!["option"]));
+
+        var copy = await Post($"{url}/copy", new JsonObject { ["name"] = "Variation" });
+        Assert.Null(copy["option"]!["locked"]);
+
+        (await api.PutAsJsonAsync(url, Version(locked: false, moved: false), Stop)).EnsureSuccessStatusCode();
+        (await api.PutAsJsonAsync(url, Version(locked: false, moved: true), Stop)).EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.NoContent, (await api.DeleteAsync(url, Stop)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await api.DeleteAsync(url, Stop)).StatusCode);
+    }
+
+    [Fact]
     public async Task An_option_needs_an_existing_room()
     {
         var response = await api.PostAsJsonAsync($"/api/rooms/{Guid.NewGuid()}/options", Sample("options.json")[0], Stop);

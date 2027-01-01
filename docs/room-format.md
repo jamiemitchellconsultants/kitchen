@@ -33,7 +33,7 @@ the opening. Its `sill` is the height of its bottom edge, so a door has a sill o
 
 ## Design option
 
-An option has a `name`, `notes`, a list of `placements` and, if you like, `finishes`. Each placement is a cabinet, worktop or appliance:
+An option has a `name`, `notes`, a list of `placements` and, if you like, `finishes` and `locked`. Each placement is a cabinet, worktop or appliance:
 
 | Field | Meaning |
 | --- | --- |
@@ -60,6 +60,10 @@ own, set into whatever is beneath it.
 | `worktop` | `oak`, `walnut`, `white`, `grey` or `black` |
 | `floor` | `stoneTile`, `darkTile`, `oak` or `walnut` |
 | `splashback` | `none`, `metroTile` or `worktop` |
+
+An option with `locked` set to `true` can be copied or unlocked, but not changed or deleted. To unlock it, save it
+with `locked` left out or `false` and nothing else changed. Copies start unlocked. Deleting a room deletes its
+options, locked or not.
 
 ## Product
 

@@ -9,6 +9,8 @@ type Props = {
   selected: number | null
   problems: Set<number>
   hideWallUnits: boolean
+  /** Units can be selected but not moved. */
+  locked: boolean
   onSelect: (i: number | null) => void
   /** `merge` is true for every step of a drag after the first. */
   onMove: (i: number, to: Placement, merge: boolean) => void
@@ -17,7 +19,7 @@ type Props = {
 const path = (points: Point[]) => points.map(p => `${p.x},${-p.y}`).join(' ')
 
 /** The room from above, in millimetres with Y up the page. Drag units to move them. */
-export function PlanView({ room, placements, selected, problems, hideWallUnits, onSelect, onMove }: Props) {
+export function PlanView({ room, placements, selected, problems, hideWallUnits, locked, onSelect, onMove }: Props) {
   const svg = useRef<SVGSVGElement>(null)
   const drag = useRef<{ i: number; dx: number; dy: number; started: boolean; beneath: number | null } | null>(null)
   const xs = room.corners.map(c => c.x), ys = room.corners.map(c => c.y)
@@ -54,7 +56,7 @@ export function PlanView({ room, placements, selected, problems, hideWallUnits, 
     const others = placements.filter((_, j) => j !== d.i)
     // Hold Alt to place something exactly, without snapping.
     const to = e.altKey ? { ...p, x: Math.round(x), y: Math.round(y) } : snap(room, p, x, y, others)
-    onMove(d.i, to, d.started)
+    if (!locked) onMove(d.i, to, d.started)
     d.started = true
   }
 
@@ -66,7 +68,7 @@ export function PlanView({ room, placements, selected, problems, hideWallUnits, 
 
   const nudge = (e: KeyboardEvent) => {
     const step = ({ ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] } as Record<string, number[]>)[e.key]
-    if (!step || selected === null) return
+    if (!step || selected === null || locked) return
     e.preventDefault()
     const by = e.shiftKey ? 100 : 10, p = placements[selected]
     onMove(selected, { ...p, x: p.x + step[0] * by, y: p.y + step[1] * by }, e.repeat)
@@ -77,7 +79,8 @@ export function PlanView({ room, placements, selected, problems, hideWallUnits, 
 
   return (
     <svg
-      ref={svg} className="plan" tabIndex={0} role="application" aria-label="Plan of the room. Use arrow keys to move the selected unit."
+      ref={svg} className={locked ? 'plan locked' : 'plan'} tabIndex={0} role="application"
+      aria-label={locked ? 'Plan of the room.' : 'Plan of the room. Use arrow keys to move the selected unit.'}
       viewBox={`${x0 - margin} ${-y1 - margin} ${x1 - x0 + 2 * margin} ${y1 - y0 + 2 * margin}`}
       onPointerDown={() => onSelect(null)} onPointerMove={move} onPointerUp={end}
       onPointerCancel={() => { drag.current = null }} onKeyDown={nudge}

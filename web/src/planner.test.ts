@@ -7,6 +7,7 @@ import { footprint, outsideBy, overlapDepth, unitsAt, wallsOf } from './geometry
 import type { DesignOption, Placement, Product, Room } from './model'
 import { guessItem, money, placeProduct, replaceWith } from './products'
 import { snap } from './snap'
+import { splashbackPanels } from './splashback'
 
 const room = sampleRoom as Room
 const options = sampleOptions as DesignOption[]
@@ -174,5 +175,48 @@ describe('products', () => {
     expect(priceOf(ps)).toEqual({ price: 0.3, unpriced: 2 })
     expect(money(1234.5)).toBe('£1,234.50')
     expect(money(82)).toBe('£82')
+  })
+})
+
+describe('splashback', () => {
+  const plain = { ...room, openings: [] }
+  const panels = (r: Room, ...ps: Placement[]) => splashbackPanels(r, ps).map(p => [p.wall, p.from, p.to, p.bottom, p.top])
+
+  it('covers the wall behind a run of units once', () => {
+    expect(panels(plain, unit(), unit({ x: 1600 }))).toEqual([[0, 700, 1900, 910, 1310]])
+  })
+
+  it('reaches into a corner where the unit faces the other way', () => {
+    const corner = unit({ x: 3900, y: 300, rotation: 90 })
+    expect(panels(plain, unit({ x: 3300 }), corner)).toEqual([[0, 3000, 4200, 910, 1310], [1, 0, 600, 910, 1310]])
+  })
+
+  it('follows a worktop past the units under it', () => {
+    const worktop = unit({ kind: 'worktop', model: 'worktop', width: 2000, x: 1000, elevation: 870, height: 40 })
+    expect(panels(plain, unit(), worktop)).toEqual([[0, 0, 2000, 910, 1310]])
+  })
+
+  it('leaves the wall behind a worktop with no units bare', () => {
+    expect(panels(plain, unit({ kind: 'worktop', model: 'worktop', elevation: 870, height: 40 }))).toEqual([])
+  })
+
+  it('stops at the sill under a window, and carries on beside it', () => {
+    const window = { kind: 'window' as const, wall: 0, offset: 1000, width: 500, height: 1000, sill: 1000 }
+    expect(panels({ ...room, openings: [window] }, unit({ width: 1000 }))).toEqual([[0, 500, 1000, 910, 1310], [0, 1000, 1500, 910, 975]])
+  })
+
+  const hood = unit({ kind: 'appliance', model: 'hood', depth: 480, height: 700, y: 240, elevation: 1660 })
+
+  it('goes up to a hood', () => {
+    expect(panels(plain, unit({ width: 1000 }), hood)).toEqual([[0, 500, 700, 910, 1310], [0, 700, 1300, 910, 1660], [0, 1300, 1500, 910, 1310]])
+  })
+
+  it('fills the small gaps between a hood and the units beside it', () => {
+    const beside = unit({ kind: 'wall', width: 300, depth: 350, height: 900, x: 1470, y: 175, elevation: 1300 })
+    expect(panels(plain, unit({ width: 1000 }), hood, beside)).toEqual([[0, 500, 700, 910, 1310], [0, 700, 1320, 910, 1660], [0, 1320, 1500, 910, 1310]])
+  })
+
+  it('ignores a hood that is not over the worktop or not on the wall', () => {
+    expect(panels(plain, unit(), { ...hood, x: 2500 }, { ...hood, y: 1500 })).toEqual([[0, 700, 1300, 910, 1310]])
   })
 })

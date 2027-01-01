@@ -6,9 +6,11 @@ import { guessItem, itemFor, missing, money, shopOf } from './products'
 
 type Draft = { id?: string; note: string; found: ProductDetails; type: string }
 
-export function Products({ canReplace, onAdd, onReplace, onError }: {
+export function ProductPanel({ canReplace, locked, onAdd, onReplace, onError }: {
   /** The name of the selected unit, if there is one to replace. */
   canReplace: string | null
+  /** The list can still be changed while the option is locked, but not the option. */
+  locked: boolean
   onAdd: (product: Product) => void
   onReplace: (product: Product) => void
   onError: (message: string) => void
@@ -81,8 +83,8 @@ export function Products({ canReplace, onAdd, onReplace, onError }: {
                   {p.url && <> · <a href={p.url} target="_blank" rel="noreferrer">{shopOf(p.url)}</a></>}
                 </span>
                 <span className="buttons">
-                  <button onClick={() => onAdd(p)}>Add</button>
-                  <button disabled={!canReplace} title={canReplace ? `Put this in place of ${canReplace}` : 'Select a unit first'} onClick={() => onReplace(p)}>Replace selected</button>
+                  <button disabled={locked} onClick={() => onAdd(p)}>Add</button>
+                  <button disabled={locked || !canReplace} title={locked ? 'This option is locked' : canReplace ? `Put this in place of ${canReplace}` : 'Select a unit first'} onClick={() => onReplace(p)}>Replace selected</button>
                   <button onClick={() => setDraft({ id: stored.id, found: p, type: itemFor(p)?.name ?? '', note: '' })}>Edit</button>
                   <button className="danger" onClick={() => void remove(stored)}>Remove</button>
                 </span>
