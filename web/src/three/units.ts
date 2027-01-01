@@ -32,9 +32,10 @@ class Builder {
     return this.add(geometry, material, (s[0] + s[1]) / 2, (d[0] + d[1]) / 2, (h[0] + h[1]) / 2)
   }
 
-  cylinder(radius: number, length: number, at: [number, number, number], material: THREE.Material, axis: 'up' | 'out' = 'up') {
+  cylinder(radius: number, length: number, at: [number, number, number], material: THREE.Material, axis: 'up' | 'out' | 'along' = 'up') {
     const mesh = this.add(new THREE.CylinderGeometry(radius / 1000, radius / 1000, length / 1000, 32), material, ...at)
     if (axis === 'out') mesh.rotation.x = Math.PI / 2
+    if (axis === 'along') mesh.rotation.z = Math.PI / 2
     return mesh
   }
 
@@ -339,6 +340,23 @@ export function buildUnit(p: Placement, m: Materials, holes: Hole[], carved: Hol
       b.pyramid(all, [0, d], [45, 45 + canopy], 0.3, m.steel)
       b.box([w / 2 - 110, w / 2 + 110], [0, Math.min(260, d)], [canopy * 0.6, h], m.steel, 2)
       for (let i = 0; i < 5; i++) b.box([w * 0.7 + i * 18, w * 0.7 + 10 + i * 18], [d, d + 4], [17, 27], m.black)
+      break
+    }
+    case 'hoodBox': {
+      const [left, right] = [w / 2 - 171, w / 2 + 171], deep = Math.min(250, d)
+      b.box(all, [0, d], [0, 46], m.brushedSteel, 2)
+      b.box([w * 0.38, w * 0.62], [d - 1, d + 1], [6, 40], m.glass)
+      for (let i = 0; i < 3; i++) b.box([30 + ((w - 60) / 3) * i + 4, 30 + ((w - 60) / 3) * (i + 1) - 4], [40, d - 60], [-2, 1], m.aluminium)
+      for (const s of [0.2, 0.5, 0.8]) b.cylinder(28, 3, [w * s, d - 32, -1], m.white)
+      b.box([left, right], [0, deep], [46, h], m.brushedSteel, 1)
+      // Where the two parts of the chimney slide together.
+      b.box([left - 0.5, right + 0.5], [0, deep + 0.5], [h * 0.68, h * 0.68 + 2], m.castIron)
+      break
+    }
+    case 'duct': {
+      const radius = Math.min(d, h) / 2, joints = Math.max(1, Math.round(w / 1000))
+      b.cylinder(radius - 2, w, [w / 2, d / 2, h / 2], m.aluminium, 'along')
+      for (let i = 0; i <= joints; i++) b.cylinder(radius, 40, [20 + ((w - 40) / joints) * i, d / 2, h / 2], m.steel, 'along')
       break
     }
     case 'fridgeFreezer': {

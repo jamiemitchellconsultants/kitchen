@@ -1,5 +1,5 @@
 import { footprint, shadow, wallsOf } from './geometry'
-import { hasWorktop, modelOf, WORKTOP_THICKNESS, type Placement, type Room } from './model'
+import { hasWorktop, isHood, modelOf, WORKTOP_THICKNESS, type Placement, type Room } from './model'
 
 const HEIGHT = 400
 /** How far a unit can be from a wall, or a worktop from its neighbour's height, and still belong with it. */
@@ -46,7 +46,7 @@ export function splashbackPanels(room: Room, placements: Placement[]): Panel[] {
       const from = Math.min(...run.map(s => s.from)), to = Math.max(...run.map(s => s.to))
       const bottom = Math.max(...run.map(s => s.surface))
       const openings = room.openings.filter(o => o.wall === wall.index)
-      const hoods = against.filter(h => h.model === 'hood' && h.backs && h.underside > bottom).map(h => {
+      const hoods = against.filter(h => isHood(h.model) && h.backs && h.underside > bottom).map(h => {
         const beside = against.filter(s => s !== h && s.surface > bottom + HEIGHT && s.underside < h.underside)
         const left = Math.max(...beside.map(s => s.to).filter(at => at <= h.from)), right = Math.min(...beside.map(s => s.from).filter(at => at >= h.to))
         return {

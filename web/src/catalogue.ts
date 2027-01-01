@@ -1,4 +1,4 @@
-import { hasWorktop, WORKTOP_THICKNESS, type Placement, type UnitKind, type UnitModel } from './model'
+import { hasWorktop, isHood, WORKTOP_THICKNESS, type Placement, type UnitKind, type UnitModel } from './model'
 
 export type Item = {
   name: string
@@ -27,6 +27,8 @@ export const catalogue: Item[] = [
   { name: 'Gas and induction hob', kind: 'appliance', model: 'hobMixed', widths: [900], depth: 510, height: 50, place: 'inset' },
   { name: 'Oven', kind: 'appliance', model: 'oven', widths: [600], depth: 600, height: 870, place: 'floor' },
   { name: 'Hood', kind: 'appliance', model: 'hood', widths: [600, 700, 900], depth: 480, height: 700, place: { above: 750 } },
+  { name: 'Box hood', kind: 'appliance', model: 'hoodBox', widths: [600, 900], depth: 500, height: 700, place: { above: 750 } },
+  { name: 'Duct', kind: 'appliance', model: 'duct', widths: [1500, 1000, 2000], depth: 150, height: 150, place: { above: 1290 } },
   { name: 'Cooker', kind: 'appliance', model: 'cooker', widths: [600, 900], depth: 600, height: 910, place: 'floor' },
   { name: 'Fridge freezer', kind: 'appliance', model: 'fridgeFreezer', widths: [600, 700, 900], depth: 650, height: 2000, place: 'floor' },
   { name: 'Steel fridge freezer', kind: 'appliance', model: 'fridgeFreezerSteel', widths: [600, 700, 900], depth: 675, height: 2015, place: 'floor' },
@@ -47,7 +49,7 @@ export function worktopTop(placements: Placement[]): number {
 export function makePlacement(item: Item, width: number, at: { x: number; y: number }, existing: Placement[], ceiling: number): Placement {
   const top = worktopTop(existing)
   const sitsUnder = hasWorktop({ kind: item.kind, model: item.model } as Placement)
-  const height = item.model === 'hood' ? Math.max(300, ceiling - top - 750)
+  const height = isHood(item.model) ? Math.max(300, ceiling - top - 750)
     : sitsUnder ? top - WORKTOP_THICKNESS : item.model === 'cooker' ? top : item.height
   const elevation = item.place === 'floor' ? 0
     : item.place === 'inset' ? (item.model === 'sink' ? top + 5 - height : item.model === 'sinkUndermount' ? top - height : top) : top + item.place.above

@@ -164,6 +164,30 @@ describe('worktops', () => {
   })
 })
 
+describe('hoods and ducts', () => {
+  it('makes a box hood reach the ceiling, lined up over a hob', () => {
+    const hob = { ...add('Hob', 590, [unit()]), x: 1000, y: 305 }, hood = add('Box hood', 900, [unit()])
+    expect(hood.elevation).toBe(910 + 750)
+    expect(hood.elevation + hood.height).toBe(2400)
+    expect(snap(room, hood, 1030, 300, [hob])).toMatchObject({ x: 1000, rotation: 0 })
+  })
+
+  it('lets a duct run into a hood, but not through a wall unit', () => {
+    const hood = { ...add('Box hood', 900, [unit()]), x: 1000, y: 250 }, duct = { ...add('Duct', 1500, [unit()]), x: 1900, y: 130, elevation: 2170 }
+    expect(messages(room, unit(), hood, duct)).toEqual([])
+    const tall = unit({ kind: 'wall', elevation: 1390, height: 900, depth: 350, x: 1900, y: 175 })
+    expect(messages({ ...room, openings: [] }, tall, duct)).toEqual(['Duct overlaps Unit.'])
+  })
+
+  it('fits a duct between the wall units and the ceiling', () => {
+    const wallUnit = unit({ kind: 'wall', elevation: 1390, height: 720, depth: 350, y: 175 })
+    const duct = { ...add('Duct', 1500, [unit()]), x: 1000, y: 130, elevation: 2170 }
+    expect(duct).toMatchObject({ depth: 150, height: 150 })
+    expect(messages(room, unit(), wallUnit, duct)).toEqual([])
+    expect(messages(room, { ...duct, elevation: 2300 })).toEqual(['Duct is 50 mm too tall for the ceiling.'])
+  })
+})
+
 describe('what is beneath a unit', () => {
   const boiler = unit({ kind: 'appliance', model: 'boilerOnView', width: 440, depth: 338, height: 720, x: 1000, y: 169, elevation: 1180 })
 
@@ -239,6 +263,7 @@ describe('products', () => {
     ['Single bowl undermount sink', 'Undermounted sink'],
     ['Under-mounted kitchen sink 450mm', 'Undermounted sink'],
     ['Chimney cooker hood', 'Hood'],
+    ['90cm box chimney hood', 'Box hood'],
     ['Combi boiler 28kW', 'Boiler'],
     ['Boiler housing wall unit', 'Boiler cupboard'],
     ['Free-standing washer dryer', 'Washing machine'],
@@ -308,6 +333,10 @@ describe('splashback', () => {
 
   it('goes up to a hood', () => {
     expect(panels(plain, unit({ width: 1000 }), hood)).toEqual([[0, 500, 700, 910, 1310], [0, 700, 1300, 910, 1660], [0, 1300, 1500, 910, 1310]])
+  })
+
+  it('goes up to a box hood too', () => {
+    expect(panels(plain, unit({ width: 1000 }), { ...hood, model: 'hoodBox' })[1]).toEqual([0, 700, 1300, 910, 1660])
   })
 
   it('fills the small gaps between a hood and the units beside it', () => {

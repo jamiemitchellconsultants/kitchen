@@ -1,5 +1,5 @@
 import { catalogue, makePlacement, type Item } from './catalogue'
-import { hingeOf, isInset, modelOf, type Placement, type Product, type ProductDetails } from './model'
+import { hingeOf, isHood, isInset, modelOf, type Placement, type Product, type ProductDetails } from './model'
 
 /** Units are made a little narrower than the space they fill, and have feet that take up small differences. */
 const SIDE_GAP = 12
@@ -17,6 +17,7 @@ const words: [RegExp, string][] = [
   [/\b(fridge|freezer|refrigerator)\b/, 'Fridge freezer'],
   [/\bdishwasher\b/, 'Dishwasher'],
   [/\b(washing machine|washer|dryer)\b/, 'Washing machine'],
+  [/\bbox\b.*\bhood\b/, 'Box hood'],
   [/\b(hood|extractor)\b/, 'Hood'],
   [/\bcooker\b/, 'Cooker'],
   [/\b(mixed|dual)[- ]fuel\b|\bgas (and|&|\+|on) induction\b|\binduction (and|&|\+) gas\b/, 'Gas and induction hob'],
@@ -78,7 +79,7 @@ function fit(product: Product, slot: Placement): Placement {
     height = Math.max(height, slot.height)
   } else if (product.kind === 'base') {
     height = Math.abs(height - slot.height) <= FEET ? slot.height : height
-  } else if (isInset(slot) || product.model === 'hood') {
+  } else if (isInset(slot) || isHood(product.model)) {
     // A hood's chimney is cut to reach the ceiling, and the height given for a sink or hob is the part below the worktop.
     height = slot.height
   }
