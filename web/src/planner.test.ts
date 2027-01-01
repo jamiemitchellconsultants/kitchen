@@ -147,4 +147,19 @@ describe('splashback', () => {
     const window = { kind: 'window' as const, wall: 0, offset: 1000, width: 500, height: 1000, sill: 1000 }
     expect(panels({ ...room, openings: [window] }, unit({ width: 1000 }))).toEqual([[0, 500, 1000, 910, 1310], [0, 1000, 1500, 910, 975]])
   })
+
+  const hood = unit({ kind: 'appliance', model: 'hood', depth: 480, height: 700, y: 240, elevation: 1660 })
+
+  it('goes up to a hood', () => {
+    expect(panels(plain, unit({ width: 1000 }), hood)).toEqual([[0, 500, 700, 910, 1310], [0, 700, 1300, 910, 1660], [0, 1300, 1500, 910, 1310]])
+  })
+
+  it('fills the small gaps between a hood and the units beside it', () => {
+    const beside = unit({ kind: 'wall', width: 300, depth: 350, height: 900, x: 1470, y: 175, elevation: 1300 })
+    expect(panels(plain, unit({ width: 1000 }), hood, beside)).toEqual([[0, 500, 700, 910, 1310], [0, 700, 1320, 910, 1660], [0, 1320, 1500, 910, 1310]])
+  })
+
+  it('ignores a hood that is not over the worktop or not on the wall', () => {
+    expect(panels(plain, unit(), { ...hood, x: 2500 }, { ...hood, y: 1500 })).toEqual([[0, 700, 1300, 910, 1310]])
+  })
 })
