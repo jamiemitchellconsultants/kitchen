@@ -7,6 +7,8 @@ import { footprint, outsideBy, overlapDepth, unitsAt, wallsOf } from './geometry
 import { hingeOf, type DesignOption, type Placement, type Product, type Room } from './model'
 import { guessItem, money, placeProduct, replaceWith } from './products'
 import { snap } from './snap'
+import { needsWorktop } from './worktops'
+import { bowlOf, drainerOf } from './sink'
 import { splashbackPanels } from './splashback'
 
 const room = sampleRoom as Room
@@ -145,6 +147,44 @@ describe('selecting', () => {
   })
 })
 
+describe('worktops', () => {
+  const worktop = unit({ kind: 'worktop', model: 'worktop', width: 2000, x: 1000, depth: 610, y: 305, elevation: 870, height: 40 })
+
+  it('draws one on a unit unless a worktop of its own already covers it', () => {
+    expect(needsWorktop(unit(), [unit({ x: 1600 })])).toBe(true)
+    expect(needsWorktop(unit(), [worktop])).toBe(false)
+    expect(needsWorktop(unit({ kind: 'appliance', model: 'washer', height: 848 }), [worktop])).toBe(false)
+  })
+
+  it('still draws one beside a worktop, or under a shelf', () => {
+    expect(needsWorktop(unit({ x: 2400 }), [worktop])).toBe(true)
+    expect(needsWorktop(unit(), [{ ...worktop, elevation: 1400 }])).toBe(true)
+    expect(needsWorktop(unit({ model: 'oven', kind: 'appliance' }), [])).toBe(true)
+    expect(needsWorktop(unit({ kind: 'wall' }), [])).toBe(false)
+  })
+})
+
+describe('sinks', () => {
+  const undermounted = (width: number) => unit({ kind: 'appliance', model: 'sinkUndermount', width, depth: 505, height: 220 })
+
+  it('carves a drainer beside an undermounted bowl, from front to back of it', () => {
+    expect(bowlOf(undermounted(900))).toEqual({ s: [0, 450], d: [105, 505] })
+    expect(drainerOf(undermounted(900))).toEqual({ s: [450, 900], d: [105, 505] })
+  })
+
+  it('leaves the drainer out when there is only room for the bowl', () => {
+    expect(bowlOf(undermounted(450)).s).toEqual([0, 450])
+    expect(drainerOf(undermounted(500))).toBeNull()
+    expect(drainerOf(unit({ kind: 'appliance', model: 'sink', width: 900 }))).toBeNull()
+  })
+
+  it('puts an undermounted sink level with the top of the worktop', () => {
+    const sink = add('Undermounted sink', 900, [unit({ height: 877 })])
+    expect(sink.elevation + sink.height).toBe(917)
+    expect(messages(room, unit({ width: 1200 }), { ...sink, x: 1000, y: 308 })).toEqual([])
+  })
+})
+
 describe('doors', () => {
   it('hinges on the left up to 650 wide, and in pairs above that, unless told otherwise', () => {
     expect(hingeOf(unit({ width: 650 }))).toBe('left')
@@ -182,6 +222,8 @@ describe('products', () => {
     ['50/50 fridge freezer, stainless steel', 'Steel fridge freezer'],
     ['Silver freestanding fridge freezer', 'Steel fridge freezer'],
     ['1.5 bowl stainless steel sink', 'Sink'],
+    ['Single bowl undermount sink', 'Undermounted sink'],
+    ['Under-mounted kitchen sink 450mm', 'Undermounted sink'],
     ['Chimney cooker hood', 'Hood'],
     ['Free-standing washer dryer', 'Washing machine'],
   ])('works out what %s is', (name, type) => expect(guessItem(name)?.name).toBe(type))
