@@ -33,7 +33,7 @@ the opening. Its `sill` is the height of its bottom edge, so a door has a sill o
 
 ## Design option
 
-An option has a `name`, `notes` and a list of `placements`. Each placement is a cabinet, worktop or appliance:
+An option has a `name`, `notes`, a list of `placements` and, if you like, `finishes`. Each placement is a cabinet, worktop or appliance:
 
 | Field | Meaning |
 | --- | --- |
@@ -43,11 +43,30 @@ An option has a `name`, `notes` and a list of `placements`. Each placement is a 
 | `x`, `y` | The **centre** of its footprint |
 | `elevation` | Height of its underside, 0 for anything on the floor |
 | `rotation` | From 0 up to, but not including, 360. At 0 its back faces down the page, against wall 0 of the example. |
+| `model` | Optional. What to draw it as: `doors`, `drawers`, `worktop`, `sink`, `hob`, `oven`, `cooker`, `hood`, `fridgeFreezer`, `dishwasher`, `washer`, `boiler`, `table` or `chair` |
 
 In a rectangular room drawn as above, units backing onto walls 0, 1, 2 and 3 have rotations 0, 90, 180 and 270.
+
+The planner draws a 40 mm worktop on every base unit and under-counter appliance, so a `height` of 870 gives
+a finished worktop at 910. Use a `worktop` placement only to bridge a gap. A sink or hob is a placement of its
+own, set into whatever is beneath it.
+
+`finishes` has five fields, all required if it is there:
+
+| Field | Meaning |
+| --- | --- |
+| `doors`, `walls` | Colours, such as `#f2f2ee` |
+| `worktop` | `oak`, `walnut`, `white`, `grey` or `black` |
+| `floor` | `stoneTile`, `darkTile`, `oak` or `walnut` |
+| `splashback` | `none`, `metroTile` or `worktop` |
+
+## Kitchen files
+
+The planner exports a room with all its options as one `.kitchen.json` file, `{ "room": …, "options": [ … ] }`,
+and can import it again. Git ignores these files, because they describe a real home.
 
 ## What the API checks
 
 It refuses rooms whose walls cross, openings that overlap or don't fit their wall, and any missing,
-misspelt or out-of-range field. It does **not** yet check whether placements overlap each other, block a
-door or fall outside the room. That comes with the planner in step 3.
+misspelt or out-of-range field. It accepts options that don't fit, so that you can save work in progress. The
+planner warns about those: units that overlap, leave the room, hit the ceiling, or block a door or window.

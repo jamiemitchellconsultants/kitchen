@@ -5,3 +5,6 @@
 private
 scans
 ios
+**/node_modules
+web/dist
+web/src/**/*.test.ts

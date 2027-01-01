@@ -91,6 +91,18 @@ public class ApiTests(WebApplicationFactory<Program> factory) : IClassFixture<We
     }
 
     [Fact]
+    public async Task Options_saved_before_models_and_finishes_existed_still_work()
+    {
+        var old = Sample("options.json")[0]!;
+        old.AsObject().Remove("finishes");
+        foreach (var placement in old["placements"]!.AsArray()) placement!.AsObject().Remove("model");
+
+        var room = await Post("/api/rooms", Sample("room.json"));
+        var saved = await Post($"/api/rooms/{room["id"]}/options", old);
+        Assert.True(JsonNode.DeepEquals(old, saved["option"]));
+    }
+
+    [Fact]
     public async Task An_option_needs_an_existing_room()
     {
         var response = await api.PostAsJsonAsync($"/api/rooms/{Guid.NewGuid()}/options", Sample("options.json")[0], Stop);

@@ -5,6 +5,7 @@ obj/
 *.user
 .DS_Store
 node_modules/
+/web/dist/
 TestResults/
 
 # Xcode
@@ -29,6 +30,7 @@ Local.xcconfig
 *.usdz
 *.scan.json
 *.room.json
+*.kitchen.json
 *.usda
 *.usdc
 *.heic

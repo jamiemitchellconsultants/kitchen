@@ -13,6 +13,7 @@ builder.Services.ConfigureHttpJsonOptions(options =>
     json.NumberHandling = JsonNumberHandling.Strict;
     // A misspelt or missing field is an error, not a silent zero in someone's kitchen.
     json.UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow;
+    json.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull;
     json.RespectRequiredConstructorParameters = true;
     json.RespectNullableAnnotations = true;
 });
@@ -41,6 +42,10 @@ app.UseExceptionHandler(new ExceptionHandlerOptions
 });
 app.UseStatusCodePages();
 await app.Services.GetRequiredService<Store>().CreateTables();
+
+// The planner, when the Docker image has built it into wwwroot.
+app.UseDefaultFiles();
+app.UseStaticFiles();
 
 app.MapOpenApi();
 app.MapGet("/health", async (Store store) =>

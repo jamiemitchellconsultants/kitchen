@@ -1,0 +1,102 @@
+import { useEffect, useState } from 'react'
+import { defaultFinishes, type DesignOption, type Finishes, type Placement } from './model'
+
+/** A number that takes effect as you type, and goes back to the last good value if you leave it unfinished. */
+function NumberField({ label, value, min, max = 50000, onChange }: {
+  label: string; value: number; min: number; max?: number; onChange: (value: number) => void
+}) {
+  const [text, setText] = useState(String(value))
+  useEffect(() => { setText(String(value)) }, [value])
+  return (
+    <label>
+      {label}
+      <input
+        type="number" value={text} min={min} max={max}
+        onChange={e => {
+          setText(e.target.value)
+          const n = Number(e.target.value)
+          if (e.target.value !== '' && n >= min && n <= max && n !== value) onChange(n)
+        }}
+        onBlur={() => setText(String(value))}
+      />
+    </label>
+  )
+}
+
+/** A name that can't be left empty. */
+export function NameField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  const [text, setText] = useState(value)
+  useEffect(() => { setText(value) }, [value])
+  return (
+    <label className="wide">
+      Name
+      <input
+        value={text} maxLength={200} onBlur={() => setText(value)}
+        onChange={e => { setText(e.target.value); if (e.target.value.trim()) onChange(e.target.value) }}
+      />
+    </label>
+  )
+}
+
+export function UnitEditor({ unit, onChange, onCopy, onDelete }: {
+  unit: Placement; onChange: (unit: Placement) => void; onCopy: () => void; onDelete: () => void
+}) {
+  const number = (key: 'width' | 'depth' | 'height' | 'x' | 'y' | 'elevation', label: string, min: number) => (
+    <NumberField label={label} value={unit[key]} min={min} onChange={n => onChange({ ...unit, [key]: Math.round(n) })} />
+  )
+  return (
+    <section>
+      <h2>Selected unit</h2>
+      <NameField value={unit.label} onChange={label => onChange({ ...unit, label })} />
+      <div className="fields">
+        {number('width', 'Width', 1)}
+        {number('depth', 'Depth', 1)}
+        {number('height', 'Height', 1)}
+        {number('elevation', 'Above floor', 0)}
+        {number('x', 'Centre X', -50000)}
+        {number('y', 'Centre Y', -50000)}
+      </div>
+      <div className="buttons">
+        <button onClick={() => onChange({ ...unit, rotation: (unit.rotation + 90) % 360 })}>Turn 90°</button>
+        <button onClick={onCopy}>Duplicate</button>
+        <button className="danger" onClick={onDelete}>Delete</button>
+      </div>
+    </section>
+  )
+}
+
+const choices = {
+  worktop: { oak: 'Oak', walnut: 'Walnut', white: 'White stone', grey: 'Grey stone', black: 'Black stone' },
+  floor: { stoneTile: 'Stone tile', darkTile: 'Dark tile', oak: 'Oak boards', walnut: 'Walnut boards' },
+  splashback: { none: 'None', metroTile: 'Metro tiles', worktop: 'Same as worktop' },
+}
+const doorColours = ['#f2f2ee', '#d9d4c7', '#a9b5a2', '#5f7161', '#2f4250', '#3a3a3c', '#b98d5f']
+
+export function FinishesEditor({ option, onChange }: { option: DesignOption; onChange: (finishes: Finishes) => void }) {
+  const f = option.finishes ?? defaultFinishes
+  const pick = <K extends keyof typeof choices>(key: K, label: string) => (
+    <label>
+      {label}
+      <select value={f[key]} onChange={e => onChange({ ...f, [key]: e.target.value })}>
+        {Object.entries(choices[key]).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
+      </select>
+    </label>
+  )
+  return (
+    <section>
+      <h2>Finishes</h2>
+      <div className="swatches" role="group" aria-label="Door colours">
+        {doorColours.map(c => (
+          <button key={c} style={{ background: c }} aria-label={`Doors ${c}`} aria-pressed={f.doors === c} onClick={() => onChange({ ...f, doors: c })} />
+        ))}
+      </div>
+      <div className="fields">
+        <label>Doors<input type="color" value={f.doors} onChange={e => onChange({ ...f, doors: e.target.value })} /></label>
+        <label>Walls<input type="color" value={f.walls} onChange={e => onChange({ ...f, walls: e.target.value })} /></label>
+        {pick('worktop', 'Worktop')}
+        {pick('floor', 'Floor')}
+        {pick('splashback', 'Splashback')}
+      </div>
+    </section>
+  )
+}

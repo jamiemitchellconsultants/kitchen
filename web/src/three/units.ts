@@ -1,0 +1,280 @@
+import * as THREE from 'three'
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
+import { hasWorktop, modelOf, WORKTOP_THICKNESS, type Placement } from '../model'
+import { REPEAT, type Materials } from './materials'
+
+/** Sizes along a unit: from its left end (as seen from above with its back at the bottom), out from its back, and up. */
+type Range = [number, number]
+export type Hole = { s: Range; d: Range }
+
+/**
+ * Builds a unit from boxes measured in millimetres. Its origin is the back left bottom corner of the
+ * footprint; the result is in metres, centred on the placement, ready to position in the room.
+ */
+class Builder {
+  readonly group = new THREE.Group()
+
+  constructor(private readonly p: Placement) {}
+
+  private add(geometry: THREE.BufferGeometry, material: THREE.Material, s: number, d: number, h: number) {
+    const mesh = new THREE.Mesh(geometry, material)
+    mesh.position.set((s - this.p.width / 2) / 1000, h / 1000, -(d - this.p.depth / 2) / 1000)
+    mesh.castShadow = mesh.receiveShadow = true
+    this.group.add(mesh)
+    return mesh
+  }
+
+  box(s: Range, d: Range, h: Range, material: THREE.Material, bevel = 0) {
+    const size = [s[1] - s[0], h[1] - h[0], d[1] - d[0]].map(v => v / 1000) as [number, number, number]
+    if (size.some(v => v <= 0)) return
+    const radius = Math.min(bevel / 1000, ...size.map(v => v / 2.01))
+    const geometry = bevel ? new RoundedBoxGeometry(...size, 2, radius) : new THREE.BoxGeometry(...size)
+    return this.add(geometry, material, (s[0] + s[1]) / 2, (d[0] + d[1]) / 2, (h[0] + h[1]) / 2)
+  }
+
+  cylinder(radius: number, length: number, at: [number, number, number], material: THREE.Material, axis: 'up' | 'out' = 'up') {
+    const mesh = this.add(new THREE.CylinderGeometry(radius / 1000, radius / 1000, length / 1000, 32), material, ...at)
+    if (axis === 'out') mesh.rotation.x = Math.PI / 2
+    return mesh
+  }
+
+  ring(radius: number, thickness: number, at: [number, number, number], material: THREE.Material) {
+    return this.add(new THREE.TorusGeometry(radius / 1000, thickness / 1000, 12, 48), material, ...at)
+  }
+
+  tube(points: [number, number, number][], radius: number, material: THREE.Material) {
+    const { width, depth } = this.p
+    const path = new THREE.CatmullRomCurve3(points.map(([s, d, h]) =>
+      new THREE.Vector3((s - width / 2) / 1000, h / 1000, -(d - depth / 2) / 1000)))
+    const mesh = new THREE.Mesh(new THREE.TubeGeometry(path, 48, radius / 1000, 12), material)
+    mesh.castShadow = true
+    this.group.add(mesh)
+  }
+
+  pyramid(s: Range, d: Range, h: Range, topScale: number, material: THREE.Material) {
+    const geometry = new THREE.CylinderGeometry(topScale * Math.SQRT1_2, Math.SQRT1_2, 1, 4, 1).rotateY(Math.PI / 4)
+    geometry.scale((s[1] - s[0]) / 1000, (h[1] - h[0]) / 1000, (d[1] - d[0]) / 1000)
+    const flat = geometry.toNonIndexed()
+    flat.computeVertexNormals()
+    geometry.dispose()
+    this.add(flat, material, (s[0] + s[1]) / 2, (d[0] + d[1]) / 2, (h[0] + h[1]) / 2)
+  }
+
+  /** An upright bar handle, or a level one if it is wider than it is tall. */
+  handle(s: Range, h: Range, front: number, material: THREE.Material) {
+    this.box(s, [front + 24, front + 36], h, material, 5)
+    const upright = h[1] - h[0] > s[1] - s[0]
+    for (const end of [0, 1]) {
+      if (upright) this.box(s, [front, front + 26], end ? [h[1] - 40, h[1] - 32] : [h[0] + 32, h[0] + 40], material)
+      else this.box(end ? [s[1] - 40, s[1] - 32] : [s[0] + 32, s[0] + 40], [front, front + 26], h, material)
+    }
+  }
+
+  /** One or two doors across the front, with handles where they meet. */
+  doors(h: Range, front: number, handles: Range, m: Materials) {
+    const w = this.p.width, count = w > 650 ? 2 : 1
+    for (let i = 0; i < count; i++) {
+      const a = (w / count) * i, b = (w / count) * (i + 1)
+      this.box([a + 2, b - 2], [front - 20, front], [h[0] + 2, h[1] - 2], m.doors, 2)
+      const at = count === 2 && i === 0 ? b - 45 : a + 45
+      this.handle([at - 6, at + 6], handles, front, m.bar)
+    }
+  }
+}
+
+/** Gives a box texture coordinates from its place in the room, so that a pattern runs on across units. */
+function worldTexture(mesh: THREE.Mesh, p: Placement, repeat: number) {
+  const position = mesh.geometry.getAttribute('position'), normal = mesh.geometry.getAttribute('normal')
+  const uv = new Float32Array(position.count * 2)
+  const angle = (p.rotation * Math.PI) / 180, c = Math.cos(angle), s = Math.sin(angle)
+  for (let i = 0; i < position.count; i++) {
+    const lx = (position.getX(i) + mesh.position.x) * 1000, ly = -(position.getZ(i) + mesh.position.z) * 1000
+    const up = (position.getY(i) + mesh.position.y) * 1000
+    const x = p.x + lx * c - ly * s, y = p.y + lx * s + ly * c
+    // Along the unit's own direction, whichever way it faces.
+    const along = x * c + y * s, out = -x * s + y * c
+    const level = Math.abs(normal.getY(i)) > 0.5
+    const [u, v] = level ? [along, out] : Math.abs(normal.getX(i)) > 0.5 ? [out, up] : [along, up]
+    uv[i * 2] = u / repeat
+    uv[i * 2 + 1] = v / repeat
+  }
+  mesh.geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
+}
+
+/** Cuts a rectangle out of another, leaving up to four. */
+function cut(rect: Hole, hole: Hole): Hole[] {
+  const s: Range = [Math.max(rect.s[0], hole.s[0]), Math.min(rect.s[1], hole.s[1])]
+  const d: Range = [Math.max(rect.d[0], hole.d[0]), Math.min(rect.d[1], hole.d[1])]
+  if (s[0] >= s[1] || d[0] >= d[1]) return [rect]
+  return [
+    { s: [rect.s[0], s[0]] as Range, d: rect.d }, { s: [s[1], rect.s[1]] as Range, d: rect.d },
+    { s, d: [rect.d[0], d[0]] as Range }, { s, d: [d[1], rect.d[1]] as Range },
+  ].filter(r => r.s[1] - r.s[0] > 0.5 && r.d[1] - r.d[0] > 0.5)
+}
+
+/** The bowl of a sink, in the sink's own measurements. The drainer is on the left as you face it. */
+export function bowlOf(p: Placement): Hole {
+  const width = Math.min(p.width - 60, 400)
+  return { s: [45, 45 + width], d: [75, p.depth - 45] }
+}
+
+export type Splashback = { height: number }
+
+/**
+ * Draws one placement. `holes` are sink bowls to cut through its worktop, and `neighbours` are units whose
+ * own worktops its front edge must not run into, all in its own measurements.
+ */
+export function buildUnit(p: Placement, m: Materials, holes: Hole[], neighbours: Hole[], splashback: Splashback | null): THREE.Group {
+  const b = new Builder(p)
+  const { width: w, depth: d, height: h } = p
+  const model = modelOf(p)
+  const all: Range = [0, w]
+  const top = (from: number, thickness: number, overhang: number) => {
+    const without = (piece: Hole, cuts: Hole[]) => cuts.reduce((left, c) => left.flatMap(l => cut(l, c)), [piece])
+    const edge: Hole[] = overhang ? without({ s: all, d: [d, d + overhang] }, neighbours) : []
+    for (const piece of [{ s: all, d: [0, d] as Range }, ...edge].flatMap(piece => without(piece, holes))) {
+      const mesh = b.box(piece.s, piece.d, [from, from + thickness], m.worktop)
+      if (mesh) worldTexture(mesh, p, REPEAT.wood)
+    }
+  }
+  const body = (bottom: number) => {
+    const pieces = holes.reduce((left, hole) => left.flatMap(l => cut(l, hole)), [{ s: all, d: [0, d - 20] } as Hole])
+    for (const piece of pieces) b.box(piece.s, piece.d, [bottom, h], m.carcass)
+  }
+  const plinth = () => b.box(all, [0, d - 70], [0, 100], m.carcass)
+  const knob = (s: number, out: number, up: number, axis: 'up' | 'out') => b.cylinder(19, 26, [s, out, up], m.black, axis)
+  const ovenFront = (top: number) => {
+    b.box([2, w - 2], [d - 40, d - 4], [top - 115, top - 2], m.steel, 2)
+    b.box([2, w - 2], [d - 40, d - 6], [top - 590, top - 120], m.glass, 3)
+    b.handle([w * 0.1, w * 0.9], [top - 185, top - 170], d - 6, m.steel)
+    for (const s of [0.2, 0.8]) knob(w * s, d + 6, top - 60, 'out')
+  }
+  const burners = (top: number, from: number, to: number) => {
+    const across = w > 700 ? [0.17, 0.42, 0.67] : [0.28, 0.6]
+    for (const s of across) for (const out of [0.28, 0.72]) {
+      const at = from + (to - from) * out
+      b.cylinder(out > 0.5 ? 30 : 42, 16, [w * s, at, top + 8], m.black)
+      b.box([w * s - 75, w * s + 75], [at - 4, at + 4], [top + 22, top + 30], m.black)
+      b.box([w * s - 4, w * s + 4], [at - 75, at + 75], [top + 22, top + 30], m.black)
+    }
+  }
+
+  switch (model) {
+    case 'doors':
+    case 'boiler': {
+      const standing = p.elevation < 50
+      if (standing) plinth()
+      const bottom = standing ? 100 : 0
+      body(bottom)
+      if (p.kind === 'tall' || (standing && h > 1500)) {
+        b.doors([bottom, h * 0.48], d, [h * 0.3, h * 0.46], m)
+        b.doors([h * 0.48, h], d, [h * 0.5, h * 0.66], m)
+      } else if (standing) b.doors([bottom, h], d, [Math.max(bottom + 50, h - 450), h - 40], m)
+      else b.doors([bottom, h], d, [30, Math.min(h - 30, 430)], m)
+      break
+    }
+    case 'drawers': {
+      plinth()
+      body(100)
+      const first = (h - 100) * 0.2, rest = (h - 100 - first) / 3
+      let edge = h
+      for (const size of [first, rest, rest, rest]) {
+        b.box([2, w - 2], [d - 20, d], [edge - size + 2, edge - 2], m.doors, 2)
+        b.handle([w * 0.2, w * 0.8], [edge - size / 2 - 6, edge - size / 2 + 6], d, m.bar)
+        edge -= size
+      }
+      break
+    }
+    case 'worktop':
+      top(0, h, 0)
+      break
+    case 'sink': {
+      const bowl = bowlOf(p)
+      for (const piece of cut({ s: all, d: [0, d] }, bowl)) b.box(piece.s, piece.d, [h - 5, h + 1], m.steel)
+      b.box(bowl.s, bowl.d, [0, 6], m.basin)
+      b.box([bowl.s[0], bowl.s[0] + 4], bowl.d, [0, h], m.basin)
+      b.box([bowl.s[1] - 4, bowl.s[1]], bowl.d, [0, h], m.basin)
+      b.box(bowl.s, [bowl.d[0], bowl.d[0] + 4], [0, h], m.basin)
+      b.box(bowl.s, [bowl.d[1] - 4, bowl.d[1]], [0, h], m.basin)
+      const middle = (bowl.s[0] + bowl.s[1]) / 2
+      b.cylinder(38, 6, [middle, (bowl.d[0] + bowl.d[1]) / 2, 8], m.black)
+      for (let out = 90; out < d - 80 && w - bowl.s[1] > 150; out += 42)
+        b.box([bowl.s[1] + 50, w - 40], [out, out + 8], [h, h + 4], m.steel, 2)
+      b.cylinder(20, 90, [middle, 38, h + 45], m.bar)
+      b.tube([[middle, 38, h + 60], [middle, 38, h + 260], [middle, 70, h + 340], [middle, 130, h + 365],
+        [middle, 190, h + 330], [middle, 205, h + 220]], 12, m.bar)
+      b.box([middle + 15, middle + 70], [32, 44], [h + 60, h + 74], m.bar, 5)
+      break
+    }
+    case 'hob':
+      b.box(all, [0, d], [0, 10], m.steel, 3)
+      burners(10, 0, d)
+      for (let i = 0; i < 4; i++) knob(w * 0.9, d * (0.22 + i * 0.18), 18, 'up')
+      break
+    case 'oven':
+      b.box(all, [0, d - 40], [0, h], m.carcass)
+      b.box([2, w - 2], [d - 40, d - 20], [0, h - 594], m.doors)
+      ovenFront(h)
+      break
+    case 'cooker':
+      b.box(all, [0, d - 40], [0, h], m.steel)
+      b.box(all, [0, d - 20], [h - 20, h], m.black, 2)
+      b.box([2, w - 2], [d - 40, d - 10], [60, h - 614], m.steel, 2)
+      ovenFront(h - 20)
+      burners(h, 40, d - 40)
+      break
+    case 'hood': {
+      const canopy = Math.min(260, h * 0.5)
+      b.box(all, [0, d], [0, 45], m.steel, 2)
+      b.pyramid(all, [0, d], [45, 45 + canopy], 0.3, m.steel)
+      b.box([w / 2 - 110, w / 2 + 110], [0, Math.min(260, d)], [canopy * 0.6, h], m.steel, 2)
+      for (let i = 0; i < 5; i++) b.box([w * 0.7 + i * 18, w * 0.7 + 10 + i * 18], [d, d + 4], [17, 27], m.black)
+      break
+    }
+    case 'fridgeFreezer': {
+      b.box(all, [0, d - 20], [0, h], m.carcass)
+      const split = h * 0.45
+      for (const [from, to, low] of [[90, split, split * 0.5], [split, h, split + 40]]) {
+        b.box([2, w - 2], [d - 20, d], [from + 2, to - 2], m.doors, 3)
+        b.handle([39, 51], [low, low + Math.min(500, to - low - 40)], d, m.bar)
+      }
+      break
+    }
+    case 'dishwasher':
+      plinth()
+      body(100)
+      b.box([2, w - 2], [d - 20, d], [102, h - 2], m.doors, 2)
+      b.handle([w * 0.15, w * 0.85], [h - 96, h - 84], d, m.bar)
+      break
+    case 'washer':
+      b.box([2, w - 2], [20, d - 10], [10, h - 8], m.white, 8)
+      b.box([40, w * 0.55], [d - 10, d - 7], [h - 130, h - 40], m.glass)
+      b.cylinder(33, 28, [w * 0.72, d, h - 85], m.steel, 'out')
+      b.cylinder(w * 0.29, 16, [w / 2, d - 4, h * 0.46], m.glass, 'out')
+      b.ring(w * 0.3, 18, [w / 2, d - 6, h * 0.46], m.steel)
+      break
+    case 'table':
+      b.box(all, [0, d], [h - 35, h], m.wood, 4)
+      for (const s of [30, w - 80]) for (const out of [30, d - 80]) b.box([s, s + 50], [out, out + 50], [0, h - 35], m.wood, 4)
+      break
+    case 'chair':
+      b.box(all, [0, d], [435, 470], m.wood, 8)
+      for (const s of [0, w - 34]) {
+        b.box([s, s + 34], [0, 34], [0, h], m.wood, 3)
+        b.box([s, s + 34], [d - 34, d], [0, 435], m.wood, 3)
+      }
+      for (const up of [0.64, 0.78, 0.92]) b.box([20, w - 20], [8, 26], [h * up - 30, h * up + 30], m.wood, 4)
+      break
+  }
+
+  if (hasWorktop(p)) top(h, WORKTOP_THICKNESS, 20)
+  if (splashback && m.splashback) {
+    const base = hasWorktop(p) ? h + WORKTOP_THICKNESS : h
+    const mesh = b.box(all, [0, 9], [base, base + splashback.height], m.splashback)
+    if (mesh) worldTexture(mesh, p, m.splashbackRepeat)
+  }
+
+  b.group.position.set(p.x / 1000, p.elevation / 1000, -p.y / 1000)
+  b.group.rotation.y = (p.rotation * Math.PI) / 180
+  return b.group
+}

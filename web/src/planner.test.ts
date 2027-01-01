@@ -1,0 +1,121 @@
+import { describe, expect, it } from 'vitest'
+import sampleOptions from '../../samples/options.json'
+import sampleRoom from '../../samples/room.json'
+import { catalogue, makePlacement } from './catalogue'
+import { figuresFor, findProblems } from './checks'
+import { footprint, outsideBy, overlapDepth, wallsOf } from './geometry'
+import type { DesignOption, Placement, Room } from './model'
+import { snap } from './snap'
+
+const room = sampleRoom as Room
+const options = sampleOptions as DesignOption[]
+const lShape: Room = {
+  ...room, openings: [],
+  corners: [{ x: 0, y: 0 }, { x: 4000, y: 0 }, { x: 4000, y: 2000 }, { x: 2000, y: 2000 }, { x: 2000, y: 4000 }, { x: 0, y: 4000 }],
+}
+
+const unit = (over: Partial<Placement> = {}): Placement =>
+  ({ kind: 'base', model: 'doors', label: 'Unit', width: 600, depth: 600, height: 870, x: 1000, y: 300, elevation: 0, rotation: 0, ...over })
+const add = (name: string, width: number, existing: Placement[] = []) =>
+  makePlacement(catalogue.find(i => i.name === name)!, width, { x: 2000, y: 1500 }, existing, 2400)
+const messages = (r: Room, ...ps: Placement[]) => findProblems(r, ps).map(p => p.message)
+
+describe('geometry', () => {
+  it('gives each wall the rotation of a unit standing against it', () => {
+    expect(wallsOf(room).map(w => w.angle)).toEqual([0, 90, 180, 270])
+  })
+
+  it('measures overlap between turned units', () => {
+    const a = footprint(unit({ x: 0, y: 0 }))
+    expect(overlapDepth(a, footprint(unit({ x: 600, y: 0 })))).toBeCloseTo(0)
+    expect(overlapDepth(a, footprint(unit({ x: 550, y: 0 })))).toBeCloseTo(50)
+    // The bounding boxes overlap, but a unit turned 45 degrees past the corner doesn't touch.
+    expect(overlapDepth(a, footprint(unit({ x: 520, y: 520, rotation: 45 })))).toBeLessThan(0)
+  })
+
+  it('notices a wall corner poking into a unit', () => {
+    expect(outsideBy(lShape, footprint(unit({ x: 1000, y: 1000 })))).toBe(0)
+    expect(outsideBy(lShape, footprint(unit({ x: 1800, y: 1800, width: 800, depth: 800 })))).toBeGreaterThan(100)
+  })
+})
+
+describe('checks', () => {
+  it('passes both sample designs', () => {
+    for (const option of options) expect(messages(room, ...option.placements)).toEqual([])
+  })
+
+  it('reports units that overlap, but not ones that touch or are stacked', () => {
+    expect(messages(room, unit(), unit({ x: 1600 }))).toEqual([])
+    expect(messages(room, unit(), unit({ x: 1500, label: 'Other' }))).toEqual(['Other overlaps Unit.'])
+    expect(messages(room, unit(), unit({ kind: 'wall', elevation: 1390, height: 720, depth: 350, y: 175 }))).toEqual([])
+  })
+
+  it('reports units in walls or through the ceiling', () => {
+    expect(messages(room, unit({ x: 200 }))).toEqual(['Unit goes 100 mm into a wall.'])
+    expect(messages(room, unit({ height: 2450 }))[0]).toBe('Unit is 50 mm too tall for the ceiling.')
+  })
+
+  it('keeps the door swing and window clear', () => {
+    // The sample door is on wall 2, which runs right to left from x = 4200, so it spans x = 862 to 1700.
+    expect(messages(room, unit({ x: 1200, y: 2400 }))).toEqual(['Unit is in the way of the door on wall 2.'])
+    expect(messages(room, unit({ x: 1200, y: 1800 }))).toEqual([])
+    expect(messages(room, unit({ x: 2000, height: 1200 }))).toEqual(['Unit covers part of the window on wall 0.'])
+    expect(messages(room, unit({ x: 2000, height: 1200, y: 1500 }))).toEqual([])
+  })
+
+  it('lets a sink go into a base unit, but not stand on its own', () => {
+    const sink = { ...add('Sink', 480, [unit()]), x: 1000, y: 305 }
+    expect(messages(room, unit(), sink)).toEqual([])
+    expect(messages(room, sink)).toEqual(["Sink isn't over a base unit or worktop."])
+  })
+
+  it('works out comparison figures', () => {
+    const figures = figuresFor(room, options[0].placements)
+    expect(figures.baseStorage).toBe(2000)
+    expect(figures.worktop).toBeCloseTo(2.6 * 0.6 - 0.78 * 0.5)
+  })
+})
+
+describe('snap', () => {
+  it('puts a unit square to the nearest wall, on every wall', () => {
+    expect(snap(room, unit(), 2000, 400, [])).toMatchObject({ x: 2000, y: 300, rotation: 0 })
+    expect(snap(room, unit(), 3800, 1500, [])).toMatchObject({ x: 3900, y: 1500, rotation: 90 })
+    expect(snap(room, unit(), 2500, 2600, [])).toMatchObject({ x: 2500, y: 2700, rotation: 180 })
+    expect(snap(room, unit(), 350, 1500, [])).toMatchObject({ x: 300, y: 1500, rotation: 270 })
+  })
+
+  it('closes small gaps to corners and neighbours', () => {
+    expect(snap(room, unit(), 350, 330, [])).toMatchObject({ x: 300, y: 300 })
+    expect(snap(room, unit(), 1640, 330, [unit()])).toMatchObject({ x: 1600, y: 300 })
+    // Against a unit on the next wall, it stops at that unit's front.
+    expect(snap(room, unit(), 3350, 330, [unit({ x: 3900, y: 300, rotation: 90 })])).toMatchObject({ x: 3300, y: 300 })
+  })
+
+  it('ignores neighbours at a different height', () => {
+    const wallUnit = unit({ kind: 'wall', elevation: 1390, height: 720, depth: 350 })
+    expect(snap(room, wallUnit, 1640, 200, [unit()])).toMatchObject({ x: 1640, y: 175 })
+  })
+
+  it('follows a wall that is not square and leaves no overlap with it', () => {
+    const skewed: Room = { ...lShape, corners: [{ x: 0, y: 0 }, { x: 4000, y: 0 }, { x: 4000, y: 3000 }, { x: 0, y: 2800 }] }
+    const placed = snap(skewed, unit(), 2000, 2600, [])
+    expect(placed.rotation).toBeCloseTo(182.86)
+    expect(outsideBy(skewed, footprint(placed))).toBeLessThan(2)
+  })
+
+  it('leaves a unit in the middle of the room where it was dropped', () => {
+    expect(snap(room, unit({ rotation: 30 }), 2003, 1498, [])).toMatchObject({ x: 2000, y: 1500, rotation: 30 })
+  })
+})
+
+describe('catalogue', () => {
+  it('matches new units to the worktop height already in use', () => {
+    const existing = [unit({ height: 877 })]
+    expect(add('Dishwasher', 600, existing).height).toBe(877)
+    expect(add('Hob', 590, existing).elevation).toBe(917)
+    const sink = add('Sink', 780, existing)
+    expect(sink.elevation + sink.height).toBe(922)
+    const hood = add('Hood', 600, existing)
+    expect([hood.elevation, hood.elevation + hood.height]).toEqual([1667, 2400])
+  })
+})
