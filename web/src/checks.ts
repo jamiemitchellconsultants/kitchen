@@ -1,5 +1,5 @@
 import { clearZone, footprint, outsideBy, overlapDepth, shadow, wallsOf } from './geometry'
-import { hasWorktop, isInset, modelOf, type Placement, type Room } from './model'
+import { hasWorktop, isHood, isInset, modelOf, type Placement, type Room } from './model'
 
 export type Problem = { message: string; placements: number[] }
 
@@ -48,6 +48,8 @@ export function findProblems(room: Room, placements: Placement[]): Problem[] {
 
 function fitsInside(a: Placement, b: Placement): boolean {
   if (isInset(a)) return !isInset(b) && (hasWorktop(b) || b.kind === 'worktop')
+  // Only a hood's chimney is as tall as the hood, so a duct can reach it over the canopy.
+  if (modelOf(a) === 'duct') return isHood(modelOf(b))
   return modelOf(a) === 'chair' && modelOf(b) === 'table'
 }
 

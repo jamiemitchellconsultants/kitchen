@@ -110,6 +110,8 @@ public class ApiTests(WebApplicationFactory<Program> factory) : IClassFixture<We
     [InlineData("fridgeFreezerSteel")]
     [InlineData("sinkUndermount")]
     [InlineData("boilerOnView")]
+    [InlineData("hoodBox")]
+    [InlineData("duct")]
     public async Task Each_way_to_draw_an_appliance_is_accepted(string model)
     {
         var option = Sample("options.json")[0]!;

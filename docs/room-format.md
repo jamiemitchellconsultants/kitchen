@@ -43,7 +43,7 @@ An option has a `name`, `notes`, a list of `placements` and, if you like, `finis
 | `x`, `y` | The **centre** of its footprint |
 | `elevation` | Height of its underside, 0 for anything on the floor |
 | `rotation` | From 0 up to, but not including, 360. At 0 its back faces down the page, against wall 0 of the example. |
-| `model` | Optional. What to draw it as: `doors`, `drawers`, `worktop`, `sink`, `sinkUndermount`, `hob`, `hobInduction`, `hobTwoBurner`, `hobWok`, `hobMixed`, `oven`, `cooker`, `hood`, `fridgeFreezer`, `fridgeFreezerSteel`, `dishwasher`, `washer`, `boiler`, `boilerOnView`, `table` or `chair` |
+| `model` | Optional. What to draw it as: `doors`, `drawers`, `worktop`, `sink`, `sinkUndermount`, `hob`, `hobInduction`, `hobTwoBurner`, `hobWok`, `hobMixed`, `oven`, `cooker`, `hood`, `hoodBox`, `duct`, `fridgeFreezer`, `fridgeFreezerSteel`, `dishwasher`, `washer`, `boiler`, `boilerOnView`, `table` or `chair` |
 | `hinge` | Optional, for things with doors. The side they are hinged as you face them: `left`, `right`, or `both` for a pair that opens from the middle. Without it, doors up to 650 wide are hinged on the left and wider ones are a pair. |
 | `product` | Optional. The real product chosen: its `name`, and if known its `price` in pounds and `url`. It is a copy, so changing your list of products doesn't change a design. |
 
@@ -55,6 +55,7 @@ own, set into whatever is beneath it. `sink` is steel with its own drainer. `sin
 drainer carved into the worktop if it is at least 650 wide. `hob` is a steel gas hob with four or more burners. The others are black glass: `hobTwoBurner`
 and `hobWok` are narrow gas modules to put side by side, and `hobMixed` has one gas burner on the left as you face it, then induction.
 `fridgeFreezer` is built in behind doors that match the units, and `fridgeFreezerSteel` is freestanding with no handles.
+`hood` has a sloping canopy and `hoodBox` a flat one. `duct` is a round pipe that runs along its width.
 `boiler` is in a cupboard, and `boilerOnView` is the boiler itself, with its flue and pipes.
 
 `finishes` has five fields, all required if it is there:

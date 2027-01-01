@@ -1,5 +1,5 @@
 import { footprint, fromWall, shadow, toWall, wallsOf } from './geometry'
-import { isInset, modelOf, type Placement, type Room } from './model'
+import { isHood, isInset, modelOf, type Placement, type Room } from './model'
 
 const WALL_REACH = 250
 const EDGE_REACH = 80
@@ -29,7 +29,7 @@ export function snap(room: Room, moving: Placement, x: number, y: number, others
   const from = near.at.along - half, to = near.at.along + half
   const moves = [0 - from, wall.length - to, ...neighbours.flatMap(s => [s.to - from, s.from - to])]
   // A hob, hood or sink usually lines up with the middle of the unit below or above it.
-  if (isInset(moving) || model === 'hood')
+  if (isInset(moving) || isHood(model))
     moves.push(...others.map(o => shadow(wall, footprint(o))).filter(s => s.near < moving.depth && s.far > 0)
       .map(s => (s.from + s.to) / 2 - near.at.along))
   const best = moves.sort((a, b) => Math.abs(a) - Math.abs(b))[0]
