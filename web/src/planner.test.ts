@@ -4,7 +4,7 @@ import sampleRoom from '../../samples/room.json'
 import { catalogue, makePlacement } from './catalogue'
 import { figuresFor, findProblems, priceOf } from './checks'
 import { footprint, outsideBy, overlapDepth, unitsAt, wallsOf } from './geometry'
-import type { DesignOption, Placement, Product, Room } from './model'
+import { hingeOf, type DesignOption, type Placement, type Product, type Room } from './model'
 import { guessItem, money, placeProduct, replaceWith } from './products'
 import { snap } from './snap'
 import { splashbackPanels } from './splashback'
@@ -145,6 +145,21 @@ describe('selecting', () => {
   })
 })
 
+describe('doors', () => {
+  it('hinges on the left up to 650 wide, and in pairs above that, unless told otherwise', () => {
+    expect(hingeOf(unit({ width: 650 }))).toBe('left')
+    expect(hingeOf(unit({ width: 800 }))).toBe('both')
+    expect(hingeOf(unit({ width: 494, hinge: 'both' }))).toBe('both')
+    expect(hingeOf(unit({ width: 800, hinge: 'right' }))).toBe('right')
+  })
+
+  it('gives a fridge freezer one door, and things without doors none', () => {
+    expect(hingeOf(unit({ kind: 'appliance', model: 'fridgeFreezer', width: 700 }))).toBe('left')
+    expect(hingeOf(unit({ model: 'drawers' }))).toBeNull()
+    expect(hingeOf(unit({ kind: 'appliance', model: 'oven' }))).toBeNull()
+  })
+})
+
 describe('products', () => {
   const oven: Product = { name: 'Made-up oven', kind: 'appliance', model: 'oven', width: 594, depth: 548, height: 595, price: 349.99, url: 'https://shop.example/oven' }
   const cabinet: Product = { name: 'Made-up base unit', kind: 'base', model: 'doors', width: 600, depth: 616, height: 880, price: 82 }
@@ -187,6 +202,13 @@ describe('products', () => {
       const reach = { 0: after.y - 308, 90: after.x + 308, 180: after.y + 308, 270: after.x - 308 }[rotation]
       expect(reach).toBe({ 0: 0, 90: 4000, 180: 3000, 270: 0 }[rotation])
     }
+  })
+
+  it('keeps the hinge side when one thing with doors replaces another', () => {
+    const fridge: Product = { name: 'Made-up fridge freezer', kind: 'appliance', model: 'fridgeFreezerSteel', width: 597, depth: 675, height: 2015 }
+    const before = unit({ kind: 'appliance', model: 'fridgeFreezer', hinge: 'right' })
+    expect(replaceWith(fridge, before, [], 2400).hinge).toBe('right')
+    expect(replaceWith(oven, before, [], 2400).hinge).toBeUndefined()
   })
 
   it('adds up prices, and counts what has none', () => {

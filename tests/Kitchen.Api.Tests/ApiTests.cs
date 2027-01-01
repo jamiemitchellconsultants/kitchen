@@ -117,6 +117,23 @@ public class ApiTests(WebApplicationFactory<Program> factory) : IClassFixture<We
         Assert.True(JsonNode.DeepEquals(option, saved["option"]));
     }
 
+    [Theory]
+    [InlineData("left", HttpStatusCode.Created)]
+    [InlineData("right", HttpStatusCode.Created)]
+    [InlineData("both", HttpStatusCode.Created)]
+    [InlineData("top", HttpStatusCode.BadRequest)]
+    public async Task Doors_can_say_which_side_they_are_hinged(string hinge, HttpStatusCode expected)
+    {
+        var option = Sample("options.json")[0]!;
+        option["placements"]![0]!["hinge"] = hinge;
+        var room = await Post("/api/rooms", Sample("room.json"));
+        var response = await api.PostAsJsonAsync($"/api/rooms/{room["id"]}/options", option, Stop);
+        Assert.Equal(expected, response.StatusCode);
+        if (expected != HttpStatusCode.Created) return;
+        var saved = await response.Content.ReadFromJsonAsync<JsonNode>(Stop);
+        Assert.True(JsonNode.DeepEquals(option, saved!["option"]));
+    }
+
     [Fact]
     public async Task A_locked_option_can_only_be_unlocked_or_copied()
     {

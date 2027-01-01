@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
-import { hasWorktop, modelOf, WORKTOP_THICKNESS, type Placement } from '../model'
+import { hasWorktop, hingeOf, modelOf, WORKTOP_THICKNESS, type Placement } from '../model'
 import { REPEAT, type Materials } from './materials'
 
 /** Sizes along a unit: from its left end (as seen from above with its back at the bottom), out from its back, and up. */
@@ -82,11 +82,12 @@ class Builder {
 
   /** One or two doors across the front, with handles where they meet. */
   doors(h: Range, front: number, handles: Range, m: Materials) {
-    const w = this.p.width, count = w > 650 ? 2 : 1
+    const w = this.p.width, hinge = hingeOf(this.p), count = hinge === 'both' ? 2 : 1
     for (let i = 0; i < count; i++) {
       const a = (w / count) * i, b = (w / count) * (i + 1)
       this.box([a + 2, b - 2], [front - 20, front], [h[0] + 2, h[1] - 2], m.doors, 2)
-      const at = count === 2 && i === 0 ? b - 45 : a + 45
+      // Seen from the front, the unit's left end is on the right.
+      const at = hinge === 'right' || (count === 2 && i === 0) ? b - 45 : a + 45
       this.handle([at - 6, at + 6], handles, front, m.bar)
     }
   }
@@ -315,7 +316,8 @@ export function buildUnit(p: Placement, m: Materials, holes: Hole[], neighbours:
       const split = h * 0.45
       for (const [from, to, low] of [[90, split, split * 0.5], [split, h, split + 40]]) {
         b.box([2, w - 2], [d - 20, d], [from + 2, to - 2], m.doors, 3)
-        b.handle([39, 51], [low, low + Math.min(500, to - low - 40)], d, m.bar)
+        const at = hingeOf(p) === 'right' ? w - 45 : 45
+        b.handle([at - 6, at + 6], [low, low + Math.min(500, to - low - 40)], d, m.bar)
       }
       break
     }
