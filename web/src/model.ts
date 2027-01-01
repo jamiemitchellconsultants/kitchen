@@ -47,7 +47,7 @@ export type Finishes = {
   doors: string
   worktop: 'oak' | 'walnut' | 'white' | 'grey' | 'black' | 'paleStone'
   walls: string
-  floor: 'stoneTile' | 'darkTile' | 'oak' | 'walnut'
+  floor: 'stoneTile' | 'darkTile' | 'oak' | 'walnut' | 'metallicResin'
   splashback: 'none' | 'metroTile' | 'worktop'
 }
 

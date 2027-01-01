@@ -5,6 +5,7 @@ import { catalogue, makePlacement } from './catalogue'
 import { figuresFor, findProblems, priceOf } from './checks'
 import { footprint, outsideBy, overlapDepth, unitsAt, wallsOf } from './geometry'
 import { hingeOf, type DesignOption, type Placement, type Product, type Room } from './model'
+import { mistAt } from './mist'
 import { guessItem, money, placeProduct, replaceWith } from './products'
 import { snap } from './snap'
 import { dropBelow, needsWorktop } from './worktops'
@@ -346,5 +347,28 @@ describe('splashback', () => {
 
   it('ignores a hood that is not over the worktop or not on the wall', () => {
     expect(panels(plain, unit(), { ...hood, x: 2500 }, { ...hood, y: 1500 })).toEqual([[0, 700, 1300, 910, 1310]])
+  })
+})
+
+describe('mist in a resin floor', () => {
+  const steps = Array.from({ length: 64 }, (_, i) => i / 64)
+  const all = steps.flatMap(x => steps.map(y => mistAt(x, y)))
+
+  it('is mostly dark, with some pale cloud', () => {
+    expect(Math.min(...all)).toBeGreaterThanOrEqual(0)
+    expect(Math.max(...all)).toBeLessThanOrEqual(1)
+    expect(all.filter(v => v < 0.4).length / all.length).toBeGreaterThan(0.5)
+    expect(all.filter(v => v > 0.7).length / all.length).toBeGreaterThan(0.03)
+  })
+
+  it('meets itself at every edge, so a big floor has no seams', () => {
+    for (const t of steps) {
+      expect(mistAt(1, t)).toBeCloseTo(mistAt(0, t), 6)
+      expect(mistAt(t, 1)).toBeCloseTo(mistAt(t, 0), 6)
+    }
+  })
+
+  it('drifts rather than jumps', () => {
+    for (const t of steps) expect(Math.abs(mistAt(t, 0.3) - mistAt(t + 0.001, 0.3))).toBeLessThan(0.08)
   })
 })

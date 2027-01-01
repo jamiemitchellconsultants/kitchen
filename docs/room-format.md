@@ -64,7 +64,7 @@ and `hobWok` are narrow gas modules to put side by side, and `hobMixed` has one 
 | --- | --- |
 | `doors`, `walls` | Colours, such as `#f2f2ee` |
 | `worktop` | `oak`, `walnut`, `white`, `grey`, `black` or `paleStone` |
-| `floor` | `stoneTile`, `darkTile`, `oak` or `walnut` |
+| `floor` | `stoneTile`, `darkTile`, `oak`, `walnut` or `metallicResin` (dark grey, with pale metallic mist) |
 | `splashback` | `none`, `metroTile` or `worktop` |
 
 An option with `locked` set to `true` can be copied or unlocked, but not changed or deleted. To unlock it, save it
