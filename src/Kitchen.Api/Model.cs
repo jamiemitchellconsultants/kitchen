@@ -20,6 +20,8 @@ public enum Hinge { Left, Right, Both }
 public enum WorktopFinish { Oak, Walnut, White, Grey, Black, PaleStone }
 public enum FloorFinish { StoneTile, DarkTile, Oak, Walnut, MetallicResin }
 public enum SplashbackFinish { None, MetroTile, Worktop }
+public enum Sheen { Satin, Gloss }
+public enum Handles { Bar, None }
 
 /// <summary>A point on the floor, seen from above.</summary>
 public record Corner(int X, int Y);
@@ -52,9 +54,13 @@ public record Placement(
 /// <summary>The real product chosen for a placement, as it was when chosen. The price is in pounds.</summary>
 public record ChosenProduct(string Name, decimal? Price = null, string? Url = null);
 
-/// <summary>Colours and materials. Doors and Walls are colours such as #f2f2ee.</summary>
+/// <summary>
+/// Colours and materials. Doors, Walls and WallDoors are colours such as #f2f2ee. Without WallDoors, wall units
+/// match the rest.
+/// </summary>
 public record Finishes(
-    string Doors, WorktopFinish Worktop, string Walls, FloorFinish Floor, SplashbackFinish Splashback);
+    string Doors, WorktopFinish Worktop, string Walls, FloorFinish Floor, SplashbackFinish Splashback,
+    string? WallDoors = null, Sheen? Sheen = null, Handles? Handles = null);
 
 /// <summary>
 /// One candidate design for a room. A room can have any number of these. A Locked one can be copied or

@@ -65,6 +65,7 @@ class Stage {
   private readonly sun = new THREE.DirectionalLight('#fff6e9', 1.35)
   private readonly lamp = new THREE.PointLight('#fff6ea', 2, 0, 1.5)
   private readonly environment: THREE.WebGLRenderTarget
+  private readonly reflections = new THREE.WebGLCubeRenderTarget(512, { type: THREE.HalfFloatType })
   private readonly resize: ResizeObserver
   private readonly leave: () => void
   private built: Built | null = null
@@ -135,7 +136,19 @@ class Stage {
     shadow.far = size * 3
     shadow.updateProjectionMatrix()
     this.lamp.position.set(middle.x, room.ceilingHeight / 1000 - 0.25, middle.z)
+    this.reflect(this.built.mirrors, new THREE.Vector3(middle.x, 1.3, middle.z))
     this.draw()
+  }
+
+  /** Takes a picture all round the room, for high gloss fronts to show. */
+  private reflect(mirrors: THREE.MeshStandardMaterial[], from: THREE.Vector3) {
+    if (!mirrors.length) return
+    const camera = new THREE.CubeCamera(0.05, 20, this.reflections), marked = this.outline.visible
+    camera.position.copy(from)
+    this.outline.visible = false
+    camera.update(this.renderer, this.scene)
+    this.outline.visible = marked
+    for (const mirror of mirrors) mirror.envMap = this.reflections.texture
   }
 
   mark(selected: number | null, hideWallUnits: boolean) {
@@ -210,6 +223,7 @@ class Stage {
     this.built?.dispose()
     this.outline.dispose()
     this.environment.dispose()
+    this.reflections.dispose()
     this.renderer.dispose()
     this.renderer.domElement.remove()
   }
