@@ -105,6 +105,15 @@ public class PageReaderTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task A_price_of_less_than_a_penny_is_left_out_and_the_rest_is_kept()
+    {
+        var html = """
+            <script type="application/ld+json">{"@type":"Product","name":"Oven","width":"594 mm","offers":{"price":"0.001"}}</script>
+            """;
+        Assert.Equal(new ProductDetails("Oven", Width: 594, Url: "https://shop.example/p/1"), await Reader.Read(Html(html), Address, Stop));
+    }
+
+    [Fact]
     public async Task One_that_hangs_is_killed_with_what_it_started()
     {
         var started = Stopwatch.StartNew();
@@ -112,6 +121,26 @@ public class PageReaderTests : IAsyncDisposable
         // It doesn't read what it is sent, either.
         await CannotRead(Script("sleep 60; true", seconds: 0.5), Times("x", 1_000_000));
         Assert.InRange(started.Elapsed.TotalSeconds, 1, 10);
+    }
+
+    [Fact]
+    public async Task One_that_nothing_stops_ends_by_itself()
+    {
+        // As when Kitchen has been killed. Its input stays open, so it waits for a page that never comes.
+        var command = Reader.Command;
+        using var process = Process.Start(new ProcessStartInfo(command[0], command[1..]) { RedirectStandardInput = true })!;
+        using var late = CancellationTokenSource.CreateLinkedTokenSource(Stop);
+        late.CancelAfter(TimeSpan.FromSeconds(20));
+        try
+        {
+            await process.WaitForExitAsync(late.Token);
+        }
+        finally
+        {
+            process.Kill();
+            await process.WaitForExitAsync(CancellationToken.None);
+        }
+        Assert.Equal(1, process.ExitCode);
     }
 
     [Theory]

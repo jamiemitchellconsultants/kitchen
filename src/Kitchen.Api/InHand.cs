@@ -7,8 +7,8 @@ namespace Kitchen.Api;
 /// each person, so that nobody can hold up the others, and one for everyone. What doesn't fit waits in turn.
 /// </summary>
 /// <remarks>
-/// It is for a container with 512 MB. Two pages' own processes can take about 120 MB each (<see cref="PageReader"/>). .NET keeps
-/// Kitchen's memory below 45% of the container's, as Kitchen.Api.csproj says, and the files can have 150 MB of that.
+/// It is for a container with at least 512 MB. Two pages' own processes can take about 120 MB each (<see cref="PageReader"/>).
+/// .NET keeps Kitchen's memory below 45% of the container's, as Kitchen.Api.csproj says, and the files can have 150 MB of that.
 /// </remarks>
 public sealed class InHand(IConfiguration settings) : IDisposable
 {

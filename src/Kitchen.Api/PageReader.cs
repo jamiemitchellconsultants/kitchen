@@ -20,13 +20,15 @@ public sealed class PageReader(ILogger<PageReader> log)
     // Names and addresses are short, and each letter can take 6 bytes in JSON.
     private const int MaxAnswer = 64 * 1024;
 
+    private static readonly TimeSpan Allowed = TimeSpan.FromSeconds(5);
+
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
         NumberHandling = JsonNumberHandling.Strict, UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
     };
 
     /// <summary>How long a page can take, which includes starting the process.</summary>
-    internal TimeSpan Time { get; init; } = TimeSpan.FromSeconds(5);
+    internal TimeSpan Time { get; init; } = Allowed;
 
     /// <summary>What to run, and what to run it with.</summary>
     internal string[] Command { get; init; } = [DotNet, typeof(PageReader).Assembly.Location, Mode];
@@ -156,6 +158,8 @@ public sealed class PageReader(ILogger<PageReader> log)
     /// <summary>Reads one page. Gives the code to end with.</summary>
     public static int Run()
     {
+        // In case Kitchen is killed outright, and so can't end this. The timer runs even while the reading doesn't stop.
+        using var last = new Timer(_ => Environment.Exit(1), null, Allowed + TimeSpan.FromSeconds(2), Timeout.InfiniteTimeSpan);
         try
         {
             KeepToItself();

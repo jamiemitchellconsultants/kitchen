@@ -273,7 +273,7 @@ public static partial class ProductReader
 
     private static decimal? Money(string? text) =>
         decimal.TryParse(text?.Replace("£", "").Replace(",", "").Trim(), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var price)
-        && price is > 0 and <= Validation.MaxPrice ? Math.Round(price, 2) : null;
+        && Math.Round(price, 2) is > 0 and <= Validation.MaxPrice and var pounds ? pounds : null;
 
     private static string? Tidy(string? name)
     {

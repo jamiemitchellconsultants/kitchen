@@ -45,6 +45,8 @@ services:
     build:
       context: .
       dockerfile: src/Kitchen.Api/Dockerfile
+    # Without it, a start that fails, such as for a missing setting, runs on at full speed and never ends.
+    init: true
     environment:
       ConnectionStrings__Kitchen: Host=db;Username=kitchen;Database=kitchen;Password=${POSTGRES_PASSWORD}
       SignIn__Authority: http://localhost:8081/realms/kitchen
