@@ -19,6 +19,13 @@ public record ProductDetails(
 /// </summary>
 public static partial class ProductReader
 {
+    /// <summary>The most text that is read, in characters.</summary>
+    public const int MaxText = 500_000;
+
+    /// <summary>
+    /// Only for <see cref="PageReader"/>'s own process. A page can make the parser run for ever, fill the memory or end the
+    /// process, so never call this anywhere else.
+    /// </summary>
     public static ProductDetails ReadPage(Stream html, Uri address)
     {
         var page = new HtmlParser().ParseDocument(html);
@@ -34,7 +41,8 @@ public static partial class ProductReader
                 if (FindProduct(json.RootElement) is not { } found) continue;
                 product = Merge(product, FromData(found, listed));
             }
-            catch (JsonException)
+            // The second is for half of a pair of surrogates.
+            catch (Exception e) when (e is JsonException or InvalidOperationException)
             {
                 // Shops do publish broken data. The rest of the page may still be readable.
             }
@@ -48,15 +56,35 @@ public static partial class ProductReader
             Price: currency is null or "GBP" ? Money(Meta("product:price:amount") ?? Meta("og:price:amount")) : null,
             Image: Meta("og:image")));
 
-        product = Merge(product, Sizes(listed.ToString()));
-        product = Merge(product, ReadText(page.Body is { } body ? TextOf(body) : ""));
+        product = Merge(product, Sizes(OneSpace(listed.ToString(), keepLines: true)));
+        product = Merge(product, Wording(page.Body is { } body ? TextOf(body) : ""));
         product = Merge(product, WidthFromName(product.Name));
         return product with { Image = WebAddress(product.Image, address) };
     }
 
-    /// <summary>Reads the text of a page, as copied from a browser. It can't tell which line is the name.</summary>
-    public static ProductDetails ReadText(string text) =>
-        Sizes(text) with { Price = Money(PriceLine().Match(text) is { Success: true } m ? m.Groups[1].Value : null) };
+    /// <summary>
+    /// Reads the text of a page, as copied from a browser. It can't tell which line is the name. Throws a
+    /// <see cref="PageException"/> when the text is too much to read.
+    /// </summary>
+    public static ProductDetails ReadText(string text) => InTime(() => Wording(text));
+
+    internal static ProductDetails InTime(Func<ProductDetails> read)
+    {
+        try
+        {
+            return read();
+        }
+        catch (RegexMatchTimeoutException e)
+        {
+            throw PageException.CannotRead(e);
+        }
+    }
+
+    private static ProductDetails Wording(string text)
+    {
+        text = OneSpace(text, keepLines: true);
+        return Sizes(text) with { Price = Money(PriceLine().Match(text) is { Success: true } m ? m.Groups[1].Value : null) };
+    }
 
     private static ProductDetails Merge(ProductDetails a, ProductDetails b) => new(
         a.Name ?? b.Name, a.Price ?? b.Price, a.Width ?? b.Width, a.Depth ?? b.Depth, a.Height ?? b.Height,
@@ -149,14 +177,13 @@ public static partial class ProductReader
                 return new ProductDetails(Width: Of('W'), Depth: Of('D'), Height: Of('H'));
             }
 
-        return new ProductDetails(Width: Labelled(text, "width"), Depth: Labelled(text, "depth"), Height: Labelled(text, "height"));
+        var labelled = LabelledSize().Matches(text).Where(m => !AboutSomethingElse(text, m.Index))
+            .ToLookup(m => m.Groups["what"].Value, StringComparer.OrdinalIgnoreCase);
+        return new ProductDetails(Width: Labelled(labelled["width"]), Depth: Labelled(labelled["depth"]), Height: Labelled(labelled["height"]));
     }
 
-    private static int? Labelled(string text, string dimension)
+    private static int? Labelled(IEnumerable<Match> all)
     {
-        var all = LabelledSize().Matches(text)
-            .Where(m => m.Groups["what"].Value.Equals(dimension, StringComparison.OrdinalIgnoreCase)
-                && !AboutSomethingElse(text, m.Index)).ToList();
         // "Width (mm)" followed by a bare number may be a list of the sizes on sale, so prefer "60 cm".
         var best = all.FirstOrDefault(m => m.Groups["unit"].Success) ?? all.FirstOrDefault(m => m.Groups["labelUnit"].Success);
         return best is null ? null
@@ -173,7 +200,7 @@ public static partial class ProductReader
         var lines = text[Math.Max(0, at - 400)..at].Split('\n');
         if (SomethingElse().IsMatch(lines[^1])) return true;
         // Skip back over the other sizes in the same list, to what it is a list of.
-        var heading = lines.SkipLast(1).LastOrDefault(l => !string.IsNullOrWhiteSpace(l) && !l.Any(char.IsAsciiDigit)
+        var heading = lines.SkipLast(1).LastOrDefault(l => l.Any(char.IsLetter) && !l.Any(char.IsAsciiDigit)
             && !JustALabel().IsMatch(l));
         return heading is { Length: < 80 } && SomethingElse().IsMatch(heading);
     }
@@ -181,22 +208,51 @@ public static partial class ProductReader
     private static string TextOf(INode body)
     {
         var text = new StringBuilder();
-        void Walk(INode node)
+        // In reverse. null is the end of a line.
+        var left = new Stack<INode?>();
+        AddChildren(body);
+        while (text.Length < MaxText && left.TryPop(out var node))
         {
-            foreach (var child in node.ChildNodes)
+            if (node is null) text.Append('\n');
+            else if (node is IText t) text.Append(OneSpace(t.Data));
+            else if (node is IElement e && e.LocalName is not ("script" or "style" or "noscript" or "template" or "svg"))
             {
-                if (child is IText t) text.Append(Spaces().Replace(t.Data, " "));
-                else if (child is IElement e && e.LocalName is not ("script" or "style" or "noscript" or "template" or "svg"))
+                if (e.LocalName is not ("span" or "b" or "strong" or "em" or "i" or "a" or "sup" or "sub" or "small" or "font"))
                 {
-                    var inline = e.LocalName is "span" or "b" or "strong" or "em" or "i" or "a" or "sup" or "sub" or "small" or "font";
-                    if (!inline) text.Append('\n');
-                    Walk(e);
-                    if (!inline) text.Append('\n');
+                    text.Append('\n');
+                    left.Push(null);
                 }
+                AddChildren(e);
             }
         }
-        Walk(body);
-        return BlankLines().Replace(text.ToString(), "\n");
+        return text.ToString(0, Math.Min(text.Length, MaxText));
+
+        void AddChildren(INode parent)
+        {
+            for (var i = parent.ChildNodes.Length - 1; i >= 0; i--) left.Push(parent.ChildNodes[i]);
+        }
+    }
+
+    /// <summary>
+    /// The text with one space, or one line break, in place of each run of blank space. The patterns below rely on that:
+    /// two parts of a pattern that could share a long run would try every way to.
+    /// </summary>
+    private static string OneSpace(string text, bool keepLines = false)
+    {
+        var tidy = new StringBuilder(text.Length);
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (!char.IsWhiteSpace(text[i]))
+            {
+                tidy.Append(text[i]);
+                continue;
+            }
+            var endsLine = false;
+            for (; i < text.Length && char.IsWhiteSpace(text[i]); i++) endsLine |= text[i] == '\n';
+            i--;
+            tidy.Append(endsLine && keepLines ? '\n' : ' ');
+        }
+        return tidy.ToString();
     }
 
     // ---- Values ----
@@ -217,52 +273,50 @@ public static partial class ProductReader
 
     private static decimal? Money(string? text) =>
         decimal.TryParse(text?.Replace("£", "").Replace(",", "").Trim(), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var price)
-        && price is > 0 and <= Validation.MaxPrice ? Math.Round(price, 2) : null;
+        && Math.Round(price, 2) is > 0 and <= Validation.MaxPrice and var pounds ? pounds : null;
 
     private static string? Tidy(string? name)
     {
-        name = Spaces().Replace(name ?? "", " ").Trim();
+        name = OneSpace(name ?? "").Trim();
         return name.Length == 0 ? null : name.Length <= 200 ? name : name[..200].TrimEnd();
     }
 
     private static string? WebAddress(string? text, Uri page) =>
         text is not null && Uri.TryCreate(page, text, out var uri) && Validation.IsWebAddress(uri.AbsoluteUri) ? uri.AbsoluteUri : null;
 
-    private const string Number = @"(?<n>\d{1,5}(?:\.\d+)?)";
-    private const string Unit = @"(?:\s*(?<unit>mm|cm|m)\b)?";
-    private const string First = @"\(?\b(?<d>[HWD])\)?\s*[:=]?\s*" + Number + Unit;
-    private const string Last = Number + Unit + @"\s*\(?(?<d>[HWD])\b\)?";
-    private const string By = @"\s*[x×*,]\s*";
+    // In milliseconds, for one match. Each pattern takes a time in line with its text, so this is for a mistake.
+    private const int PatternTime = 1000;
 
-    [GeneratedRegex(First + By + First + By + First, RegexOptions.IgnoreCase)]
+    private const string Number = @"(?<n>(?>[0-9]{1,5}(?:\.[0-9]+)?))";
+    private const string Unit = @"(?:\s?(?<unit>mm|cm|m)\b)?";
+    private const string First = @"\(?\b(?<d>[HWD])\)?\s?[:=]?\s?" + Number + Unit;
+    private const string Last = Number + Unit + @"\s?\(?(?<d>[HWD])\b\)?";
+    private const string By = @"\s?[x×*,]\s?";
+
+    [GeneratedRegex(First + By + First + By + First, RegexOptions.IgnoreCase, PatternTime)]
     private static partial Regex LetterFirst();
 
-    [GeneratedRegex(@"(?<![\d.])" + Last + By + Last + By + Last, RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"(?<![0-9.])" + Last + By + Last + By + Last, RegexOptions.IgnoreCase, PatternTime)]
     private static partial Regex LetterLast();
 
     // Only at the start of a line, so that "Frame, depth 60 cm" is not taken for the depth.
-    [GeneratedRegex(@"^[\s•*·-]*(?:(?:product|overall|total|assembled|external|unit|cabinet|maximum|max\.?)\s+)?(?<what>width|depth|height)\s*(?:\((?<labelUnit>mm|cm|m)\))?\s*[:|-]?\s*(?<n>\d{1,2},\d{3}|\d{1,5}(?:\.\d+)?)(?:\s*(?<unit>mm|cm|m)\b)?",
-        RegexOptions.IgnoreCase | RegexOptions.Multiline)]
+    [GeneratedRegex(@"^(?>[ •*·-]*)(?:(?:product|overall|total|assembled|external|unit|cabinet|maximum|max\.?)\s)?(?<what>width|depth|height)\s?(?:\((?<labelUnit>mm|cm|m)\))?\s?[:|-]?\s?(?<n>[0-9]{1,2},[0-9]{3}|[0-9]{1,5}(?:\.[0-9]+)?)(?:\s?(?<unit>mm|cm|m)\b)?",
+        RegexOptions.IgnoreCase | RegexOptions.Multiline, PatternTime)]
     private static partial Regex LabelledSize();
 
-    [GeneratedRegex(@"^\s*(?<n>\d{1,5}(?:\.\d+)?)\s*(?<unit>mm|cm|m|in)?\b", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"^\s*" + Number + @"\s*(?<unit>mm|cm|m|in)?\b", RegexOptions.IgnoreCase, PatternTime)]
     private static partial Regex WithUnit();
 
-    [GeneratedRegex(@"(?<![\dx×.]\s*)\b(?<n>\d{2,4})\s*(?<unit>mm|cm)\b(?!\s*[x×])", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"(?<![0-9x×.]\s?)\b(?<n>[0-9]{2,4})\s?(?<unit>mm|cm)\b(?!\s?[x×])", RegexOptions.IgnoreCase, PatternTime)]
     private static partial Regex WidthInName();
 
-    [GeneratedRegex(@"packag|packed|\bbox|apertur|cut-?\s?out|niche|recess|installation|space needed|\bbowl|cavity", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"packag|packed|\bbox|apertur|cut-?\s?out|niche|recess|installation|space needed|\bbowl|cavity", RegexOptions.IgnoreCase, PatternTime)]
     private static partial Regex SomethingElse();
 
-    [GeneratedRegex(@"^\W*(?:width|depth|height|length|weight)\W*(?:\((?:mm|cm|m|kg)\))?\W*$", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"^\W*(?:width|depth|height|length|weight)\W*(?:\((?:mm|cm|m|kg)\)\W*)?$", RegexOptions.IgnoreCase, PatternTime)]
     private static partial Regex JustALabel();
 
-    [GeneratedRegex(@"^\s*(?:price|now|only)?\s*:?\s*£\s?((?>\d{1,3}(?:,\d{3})+(?:\.\d{2})?|\d+(?:\.\d{2})?))(?!\s*(?:off|deposit|per|a month|/))", RegexOptions.IgnoreCase | RegexOptions.Multiline)]
+    [GeneratedRegex(@"^ ?(?:price|now|only)?\s?:?\s?£\s?((?>[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]{2})?|[0-9]+(?:\.[0-9]{2})?))(?!\s?(?:off|deposit|per|a month|/))",
+        RegexOptions.IgnoreCase | RegexOptions.Multiline, PatternTime)]
     private static partial Regex PriceLine();
-
-    [GeneratedRegex(@"\s+")]
-    private static partial Regex Spaces();
-
-    [GeneratedRegex(@"\s*\n\s*")]
-    private static partial Regex BlankLines();
 }

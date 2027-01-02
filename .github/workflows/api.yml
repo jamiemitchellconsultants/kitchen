@@ -9,6 +9,7 @@ on:
       - web/**
       - samples/**
       - scripts/load-sample.sh
+      - dev/**
       - compose.yaml
       - .dockerignore
       - "*.props"
@@ -23,6 +24,7 @@ on:
       - web/**
       - samples/**
       - scripts/load-sample.sh
+      - dev/**
       - compose.yaml
       - .dockerignore
       - "*.props"
@@ -85,9 +87,15 @@ jobs:
       - name: Start everything the way the README says
         run: |
           echo "POSTGRES_PASSWORD=$(openssl rand -hex 16)" > .env
+          echo "KITCHEN_CLIENT_SECRET=$(openssl rand -hex 16)" >> .env
           docker compose up --build --detach
-          curl --fail --silent --show-error --retry 30 --retry-delay 1 --retry-all-errors http://localhost:8080/health
-          curl --fail --silent --show-error http://localhost:8080/ | grep --quiet 'Kitchen planner'
       - run: ./scripts/load-sample.sh
+      - name: Check that it runs, and is closed to anyone who isn't signed in
+        run: |
+          answer() { curl --silent --show-error --output /dev/null --write-out "$1" "http://localhost:8080$2"; }
+          test "$(answer '%{http_code}' /health)" = 200
+          curl --fail --silent --show-error http://localhost:8080/ | grep --quiet 'Kitchen planner'
+          test "$(answer '%{http_code}' /api/me)" = 401
+          [[ "$(answer '%{redirect_url}' /sign-in)" == http://localhost:8081/realms/kitchen/* ]]
       - if: failure()
         run: docker compose logs

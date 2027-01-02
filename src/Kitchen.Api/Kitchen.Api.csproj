@@ -1,10 +1,16 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
   <ItemGroup>
     <PackageReference Include="AngleSharp" Version="1.5.2" />
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.16" />
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="10.0.16" />
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.16" />
+    <!-- Comes with OpenIdConnect, which asks for a version with a known fault. Remove this once it asks for 10.0.16 or later. -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
     <PackageReference Include="Npgsql" Version="10.0.4" />
   </ItemGroup>
   <ItemGroup>
+    <!-- Of a container's memory. The rest is for the processes that read shops' pages. See InHand.cs. -->
+    <RuntimeHostConfigurationOption Include="System.GC.HeapHardLimitPercent" Value="45" />
     <InternalsVisibleTo Include="Kitchen.Api.Tests" />
   </ItemGroup>
 </Project>
