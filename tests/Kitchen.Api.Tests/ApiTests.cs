@@ -2,15 +2,18 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json.Nodes;
-using Microsoft.AspNetCore.Mvc.Testing;
 
 namespace Kitchen.Api.Tests;
 
 /// <summary>Runs the real API against the PostgreSQL in ConnectionStrings__Kitchen.</summary>
-public class ApiTests(WebApplicationFactory<Program> factory) : IClassFixture<WebApplicationFactory<Program>>
+public class ApiTests(KitchenFactory factory) : IClassFixture<KitchenFactory>, IAsyncLifetime
 {
     private static readonly CancellationToken Stop = TestContext.Current.CancellationToken;
-    private readonly HttpClient api = factory.CreateClient();
+    private HttpClient api = null!;
+
+    public async ValueTask InitializeAsync() => api = (await factory.NewHousehold()).Client;
+
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
     private static JsonNode Sample(string file) =>
         JsonNode.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "samples", file)))!;
@@ -27,51 +30,51 @@ public class ApiTests(WebApplicationFactory<Program> factory) : IClassFixture<We
     [Fact]
     public async Task Sample_room_and_options_survive_a_round_trip()
     {
-        var room = await Post("/api/rooms", Sample("room.json"));
+        var room = await Post("rooms", Sample("room.json"));
         Assert.True(JsonNode.DeepEquals(Sample("room.json"), room["room"]));
 
         foreach (var option in Sample("options.json").AsArray())
         {
-            var saved = await Post($"/api/rooms/{room["id"]}/options", option!);
+            var saved = await Post($"rooms/{room["id"]}/options", option!);
             Assert.True(JsonNode.DeepEquals(option, saved["option"]));
         }
 
-        var options = await api.GetFromJsonAsync<JsonArray>($"/api/rooms/{room["id"]}/options", Stop);
+        var options = await api.GetFromJsonAsync<JsonArray>($"rooms/{room["id"]}/options", Stop);
         Assert.Equal(2, options!.Count);
     }
 
     [Fact]
     public async Task Changing_a_copy_leaves_the_original_alone()
     {
-        var room = await Post("/api/rooms", Sample("room.json"));
-        var original = await Post($"/api/rooms/{room["id"]}/options", Sample("options.json")[0]!);
-        var copy = await Post($"/api/options/{original["id"]}/copy", new JsonObject { ["name"] = "Variation" });
+        var room = await Post("rooms", Sample("room.json"));
+        var original = await Post($"rooms/{room["id"]}/options", Sample("options.json")[0]!);
+        var copy = await Post($"options/{original["id"]}/copy", new JsonObject { ["name"] = "Variation" });
         Assert.Equal("Variation", (string)copy["option"]!["name"]!);
         Assert.True(JsonNode.DeepEquals(original["option"]!["placements"], copy["option"]!["placements"]));
 
         var changed = copy["option"]!.DeepClone();
         changed["placements"] = new JsonArray();
-        (await api.PutAsJsonAsync($"/api/options/{copy["id"]}", changed, Stop)).EnsureSuccessStatusCode();
+        (await api.PutAsJsonAsync($"options/{copy["id"]}", changed, Stop)).EnsureSuccessStatusCode();
 
-        var after = await api.GetFromJsonAsync<JsonNode>($"/api/options/{original["id"]}", Stop);
+        var after = await api.GetFromJsonAsync<JsonNode>($"options/{original["id"]}", Stop);
         Assert.True(JsonNode.DeepEquals(original, after));
     }
 
     [Fact]
     public async Task Rooms_can_be_corrected_and_deleting_one_removes_its_options()
     {
-        var room = await Post("/api/rooms", Sample("room.json"));
-        var option = await Post($"/api/rooms/{room["id"]}/options", Sample("options.json")[0]!);
+        var room = await Post("rooms", Sample("room.json"));
+        var option = await Post($"rooms/{room["id"]}/options", Sample("options.json")[0]!);
 
         var corrected = Sample("room.json");
         corrected["ceilingHeight"] = 2385;
-        (await api.PutAsJsonAsync($"/api/rooms/{room["id"]}", corrected, Stop)).EnsureSuccessStatusCode();
-        var after = await api.GetFromJsonAsync<JsonNode>($"/api/rooms/{room["id"]}", Stop);
+        (await api.PutAsJsonAsync($"rooms/{room["id"]}", corrected, Stop)).EnsureSuccessStatusCode();
+        var after = await api.GetFromJsonAsync<JsonNode>($"rooms/{room["id"]}", Stop);
         Assert.Equal(2385, (int)after!["room"]!["ceilingHeight"]!);
 
-        Assert.Equal(HttpStatusCode.NoContent, (await api.DeleteAsync($"/api/rooms/{room["id"]}", Stop)).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await api.GetAsync($"/api/rooms/{room["id"]}", Stop)).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await api.GetAsync($"/api/options/{option["id"]}", Stop)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await api.DeleteAsync($"rooms/{room["id"]}", Stop)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await api.GetAsync($"rooms/{room["id"]}", Stop)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await api.GetAsync($"options/{option["id"]}", Stop)).StatusCode);
     }
 
     [Theory]
@@ -84,7 +87,7 @@ public class ApiTests(WebApplicationFactory<Program> factory) : IClassFixture<We
     {
         var json = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "samples", "room.json"), Stop);
         Assert.Contains(good, json);
-        var response = await api.PostAsync("/api/rooms",
+        var response = await api.PostAsync("rooms",
             new StringContent(json.Replace(good, bad), Encoding.UTF8, "application/json"), Stop);
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Contains(field, await response.Content.ReadAsStringAsync(Stop));
@@ -98,7 +101,7 @@ public class ApiTests(WebApplicationFactory<Program> factory) : IClassFixture<We
     {
         var room = Sample("room.json");
         room["openings"]![1]!["hinge"] = hinge;
-        var response = await api.PostAsJsonAsync("/api/rooms", room, Stop);
+        var response = await api.PostAsJsonAsync("rooms", room, Stop);
         Assert.Equal(expected, response.StatusCode);
         if (expected != HttpStatusCode.Created) return;
         var saved = await response.Content.ReadFromJsonAsync<JsonNode>(Stop);
@@ -112,8 +115,8 @@ public class ApiTests(WebApplicationFactory<Program> factory) : IClassFixture<We
         old.AsObject().Remove("finishes");
         foreach (var placement in old["placements"]!.AsArray()) placement!.AsObject().Remove("model");
 
-        var room = await Post("/api/rooms", Sample("room.json"));
-        var saved = await Post($"/api/rooms/{room["id"]}/options", old);
+        var room = await Post("rooms", Sample("room.json"));
+        var saved = await Post($"rooms/{room["id"]}/options", old);
         Assert.True(JsonNode.DeepEquals(old, saved["option"]));
     }
 
@@ -133,8 +136,8 @@ public class ApiTests(WebApplicationFactory<Program> factory) : IClassFixture<We
     {
         var option = Sample("options.json")[0]!;
         option["placements"]![0]!["model"] = model;
-        var room = await Post("/api/rooms", Sample("room.json"));
-        var saved = await Post($"/api/rooms/{room["id"]}/options", option);
+        var room = await Post("rooms", Sample("room.json"));
+        var saved = await Post($"rooms/{room["id"]}/options", option);
         Assert.True(JsonNode.DeepEquals(option, saved["option"]));
     }
 
@@ -146,8 +149,8 @@ public class ApiTests(WebApplicationFactory<Program> factory) : IClassFixture<We
         var option = Sample("options.json")[0]!;
         option["placements"]![0]!["model"] = "cutOut";
         option["placements"]![0]!["rounding"] = rounding;
-        var room = await Post("/api/rooms", Sample("room.json"));
-        var response = await api.PostAsJsonAsync($"/api/rooms/{room["id"]}/options", option, Stop);
+        var room = await Post("rooms", Sample("room.json"));
+        var response = await api.PostAsJsonAsync($"rooms/{room["id"]}/options", option, Stop);
         Assert.Equal(expected, response.StatusCode);
         var body = await response.Content.ReadAsStringAsync(Stop);
         Assert.Contains("rounding", body);
@@ -160,8 +163,8 @@ public class ApiTests(WebApplicationFactory<Program> factory) : IClassFixture<We
     {
         var option = Sample("options.json")[0]!;
         option["placements"]![0]!["frontCorners"] = new JsonObject { ["left"] = radius };
-        var room = await Post("/api/rooms", Sample("room.json"));
-        var response = await api.PostAsJsonAsync($"/api/rooms/{room["id"]}/options", option, Stop);
+        var room = await Post("rooms", Sample("room.json"));
+        var response = await api.PostAsJsonAsync($"rooms/{room["id"]}/options", option, Stop);
         Assert.Equal(expected, response.StatusCode);
         Assert.Contains("frontCorners", await response.Content.ReadAsStringAsync(Stop));
     }
@@ -173,8 +176,8 @@ public class ApiTests(WebApplicationFactory<Program> factory) : IClassFixture<We
         option["finishes"]!["wallDoors"] = "#ffffff";
         option["finishes"]!["sheen"] = "gloss";
         option["finishes"]!["handles"] = "none";
-        var room = await Post("/api/rooms", Sample("room.json"));
-        var saved = await Post($"/api/rooms/{room["id"]}/options", option);
+        var room = await Post("rooms", Sample("room.json"));
+        var saved = await Post($"rooms/{room["id"]}/options", option);
         Assert.True(JsonNode.DeepEquals(option, saved["option"]));
     }
 
@@ -183,8 +186,8 @@ public class ApiTests(WebApplicationFactory<Program> factory) : IClassFixture<We
     {
         var option = Sample("options.json")[0]!;
         option["finishes"]!["floor"] = "metallicResin";
-        var room = await Post("/api/rooms", Sample("room.json"));
-        var saved = await Post($"/api/rooms/{room["id"]}/options", option);
+        var room = await Post("rooms", Sample("room.json"));
+        var saved = await Post($"rooms/{room["id"]}/options", option);
         Assert.True(JsonNode.DeepEquals(option, saved["option"]));
     }
 
@@ -197,8 +200,8 @@ public class ApiTests(WebApplicationFactory<Program> factory) : IClassFixture<We
     {
         var option = Sample("options.json")[0]!;
         option["placements"]![0]!["hinge"] = hinge;
-        var room = await Post("/api/rooms", Sample("room.json"));
-        var response = await api.PostAsJsonAsync($"/api/rooms/{room["id"]}/options", option, Stop);
+        var room = await Post("rooms", Sample("room.json"));
+        var response = await api.PostAsJsonAsync($"rooms/{room["id"]}/options", option, Stop);
         Assert.Equal(expected, response.StatusCode);
         if (expected != HttpStatusCode.Created) return;
         var saved = await response.Content.ReadFromJsonAsync<JsonNode>(Stop);
@@ -208,9 +211,9 @@ public class ApiTests(WebApplicationFactory<Program> factory) : IClassFixture<We
     [Fact]
     public async Task A_locked_option_can_only_be_unlocked_or_copied()
     {
-        var room = await Post("/api/rooms", Sample("room.json"));
-        var option = await Post($"/api/rooms/{room["id"]}/options", Sample("options.json")[0]!);
-        var url = $"/api/options/{option["id"]}";
+        var room = await Post("rooms", Sample("room.json"));
+        var option = await Post($"rooms/{room["id"]}/options", Sample("options.json")[0]!);
+        var url = $"options/{option["id"]}";
         JsonNode Version(bool locked, bool moved)
         {
             var version = option["option"]!.DeepClone();
@@ -243,7 +246,7 @@ public class ApiTests(WebApplicationFactory<Program> factory) : IClassFixture<We
     [Fact]
     public async Task An_option_needs_an_existing_room()
     {
-        var response = await api.PostAsJsonAsync($"/api/rooms/{Guid.NewGuid()}/options", Sample("options.json")[0], Stop);
+        var response = await api.PostAsJsonAsync($"rooms/{Guid.NewGuid()}/options", Sample("options.json")[0], Stop);
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
 
@@ -255,18 +258,18 @@ public class ApiTests(WebApplicationFactory<Program> factory) : IClassFixture<We
             ["name"] = "Made-up oven", ["kind"] = "appliance", ["model"] = "oven",
             ["width"] = 594, ["depth"] = 548, ["height"] = 595, ["price"] = 349.99, ["url"] = "https://shop.example/oven",
         };
-        var response = await api.PostAsJsonAsync("/api/products", oven, Stop);
+        var response = await api.PostAsJsonAsync("products", oven, Stop);
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         var id = (string)(await response.Content.ReadFromJsonAsync<JsonNode>(Stop))!["id"]!;
 
         oven["price"] = 299;
-        (await api.PutAsJsonAsync($"/api/products/{id}", oven, Stop)).EnsureSuccessStatusCode();
-        var saved = (await api.GetFromJsonAsync<JsonArray>("/api/products", Stop))!.Single(p => (string)p!["id"]! == id);
+        (await api.PutAsJsonAsync($"products/{id}", oven, Stop)).EnsureSuccessStatusCode();
+        var saved = (await api.GetFromJsonAsync<JsonArray>("products", Stop))!.Single(p => (string)p!["id"]! == id);
         Assert.True(JsonNode.DeepEquals(oven, saved!["product"]));
 
         oven["url"] = "javascript:alert(1)";
-        Assert.Equal(HttpStatusCode.BadRequest, (await api.PutAsJsonAsync($"/api/products/{id}", oven, Stop)).StatusCode);
-        Assert.Equal(HttpStatusCode.NoContent, (await api.DeleteAsync($"/api/products/{id}", Stop)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await api.PutAsJsonAsync($"products/{id}", oven, Stop)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await api.DeleteAsync($"products/{id}", Stop)).StatusCode);
     }
 
     [Theory]
@@ -275,12 +278,12 @@ public class ApiTests(WebApplicationFactory<Program> factory) : IClassFixture<We
     [InlineData("file:///etc/passwd", HttpStatusCode.BadRequest)]
     [InlineData("oven", HttpStatusCode.BadRequest)]
     public async Task Only_public_web_pages_are_read(string url, HttpStatusCode expected) =>
-        Assert.Equal(expected, (await api.PostAsJsonAsync("/api/products/read", new JsonObject { ["url"] = url }, Stop)).StatusCode);
+        Assert.Equal(expected, (await api.PostAsJsonAsync("products/read", new JsonObject { ["url"] = url }, Stop)).StatusCode);
 
     [Fact]
     public async Task Copied_text_is_read()
     {
-        var response = await api.PostAsJsonAsync("/api/products/read", new JsonObject { ["text"] = "£59\nWidth: 60 cm" }, Stop);
+        var response = await api.PostAsJsonAsync("products/read", new JsonObject { ["text"] = "£59\nWidth: 60 cm" }, Stop);
         var found = await response.Content.ReadFromJsonAsync<JsonNode>(Stop);
         Assert.Equal(59, (int)found!["price"]!);
         Assert.Equal(600, (int)found["width"]!);

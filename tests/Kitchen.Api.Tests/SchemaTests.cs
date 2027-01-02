@@ -87,7 +87,7 @@ public class SchemaTests : IAsyncLifetime
     public async Task Several_copies_can_start_at_once_on_an_empty_database()
     {
         await Task.WhenAll(Enumerable.Range(0, 12).Select(_ => Schema.Apply(db)));
-        Assert.Empty(await new Store(db, JsonSerializerOptions.Web).Notes());
+        Assert.Empty(await new Store(db, JsonSerializerOptions.Web).Notes(Guid.NewGuid()));
     }
 
     [Fact]

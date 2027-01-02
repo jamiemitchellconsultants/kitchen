@@ -1,23 +1,26 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json.Nodes;
-using Microsoft.AspNetCore.Mvc.Testing;
 
 namespace Kitchen.Api.Tests;
 
 /// <summary>Runs the real API against the PostgreSQL in ConnectionStrings__Kitchen.</summary>
-public class NoteTests(WebApplicationFactory<Program> factory) : IClassFixture<WebApplicationFactory<Program>>
+public class NoteTests(KitchenFactory factory) : IClassFixture<KitchenFactory>, IAsyncLifetime
 {
     private static readonly CancellationToken Stop = TestContext.Current.CancellationToken;
-    private readonly HttpClient api = factory.CreateClient();
+    private HttpClient api = null!;
+
+    public async ValueTask InitializeAsync() => api = (await factory.NewHousehold()).Client;
+
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
     private static string Name(string end = "md") => $"test-{Guid.NewGuid():n}.{end}";
 
     private Task<HttpResponseMessage> Put(string name, byte[] content, string query = "title=Hobs&section=notes") =>
-        api.PutAsync($"/api/notes/{name}?{query}", new ByteArrayContent(content), Stop);
+        api.PutAsync($"notes/{name}?{query}", new ByteArrayContent(content), Stop);
 
     private async Task<JsonNode?> Listed(string name) =>
-        (await api.GetFromJsonAsync<JsonArray>("/api/notes", Stop))!.SingleOrDefault(n => (string?)n!["name"] == name);
+        (await api.GetFromJsonAsync<JsonArray>("notes", Stop))!.SingleOrDefault(n => (string?)n!["name"] == name);
 
     [Theory]
     [InlineData("md", "text/markdown")]
@@ -30,7 +33,7 @@ public class NoteTests(WebApplicationFactory<Program> factory) : IClassFixture<W
         var (name, content) = (Name(end), Enumerable.Range(0, 1000).Select(i => (byte)i).ToArray());
         Assert.Equal(HttpStatusCode.OK, (await Put(name, content)).StatusCode);
 
-        var response = await api.GetAsync($"/api/notes/{name}", Stop);
+        var response = await api.GetAsync($"notes/{name}", Stop);
         Assert.Equal(content, await response.Content.ReadAsByteArrayAsync(Stop));
         Assert.Equal(type, response.Content.Headers.ContentType?.MediaType);
         // So that a browser never runs one as a page.
@@ -54,7 +57,7 @@ public class NoteTests(WebApplicationFactory<Program> factory) : IClassFixture<W
         var name = Name();
         await Put(name, "old"u8.ToArray());
         await Put(name, "new"u8.ToArray(), "title=Hoods&section=notes");
-        Assert.Equal("new", await api.GetStringAsync($"/api/notes/{name}", Stop));
+        Assert.Equal("new", await api.GetStringAsync($"notes/{name}", Stop));
         Assert.Equal("Hoods", (string?)(await Listed(name))!["title"]);
     }
 
@@ -63,12 +66,12 @@ public class NoteTests(WebApplicationFactory<Program> factory) : IClassFixture<W
     {
         var name = Name();
         await Put(name, "old"u8.ToArray());
-        var tag = (await api.GetAsync($"/api/notes/{name}", Stop)).Headers.ETag;
+        var tag = (await api.GetAsync($"notes/{name}", Stop)).Headers.ETag;
         Assert.NotNull(tag);
 
         async Task<HttpStatusCode> Again()
         {
-            var request = new HttpRequestMessage(HttpMethod.Get, $"/api/notes/{name}");
+            var request = new HttpRequestMessage(HttpMethod.Get, $"notes/{name}");
             request.Headers.IfNoneMatch.Add(tag);
             return (await api.SendAsync(request, Stop)).StatusCode;
         }
@@ -82,9 +85,9 @@ public class NoteTests(WebApplicationFactory<Program> factory) : IClassFixture<W
     {
         var name = Name();
         await Put(name, "old"u8.ToArray());
-        Assert.Equal(HttpStatusCode.NoContent, (await api.DeleteAsync($"/api/notes/{name}", Stop)).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await api.GetAsync($"/api/notes/{name}", Stop)).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await api.DeleteAsync($"/api/notes/{name}", Stop)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await api.DeleteAsync($"notes/{name}", Stop)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await api.GetAsync($"notes/{name}", Stop)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await api.DeleteAsync($"notes/{name}", Stop)).StatusCode);
         Assert.Null(await Listed(name));
     }
 
