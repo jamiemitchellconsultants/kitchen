@@ -54,6 +54,9 @@ public class KitchenFactory : WebApplicationFactory<Program>
     /// </summary>
     public HttpMessageHandler? AgentKeys { get; init; }
 
+    /// <summary>Nobody can sign in, because Keycloak doesn't answer the API. Set before the first request.</summary>
+    public bool KeycloakIsAway { get; init; }
+
     /// <summary>Set before the first request, to move the time. Agents' tokens go by the real time.</summary>
     public TimeProvider? Clock { get; init; }
 
@@ -73,8 +76,8 @@ public class KitchenFactory : WebApplicationFactory<Program>
             services.AddSingleton(OtherKeycloakAdmin ?? KeycloakAdmin);
             services.Configure<OpenIdConnectOptions>(SignIn.Keycloak, options =>
             {
-                options.Configuration = Keycloak.Metadata;
-                options.BackchannelHttpHandler = Keycloak;
+                if (!KeycloakIsAway) options.Configuration = Keycloak.Metadata;
+                options.BackchannelHttpHandler = KeycloakIsAway ? new Away() : Keycloak;
             });
             services.Configure<JwtBearerOptions>(SignIn.Agent, options =>
             {
@@ -224,6 +227,12 @@ public class KitchenFactory : WebApplicationFactory<Program>
         client.DefaultRequestHeaders.Add("Cookie",
             $"{cookie.Cookie.Name}={cookie.TicketDataFormat.Protect(new AuthenticationTicket(new ClaimsPrincipal(identity), properties, scheme))}");
         return client;
+    }
+
+    private sealed class Away : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancel) =>
+            throw new HttpRequestException("Connection refused");
     }
 
     private sealed class Listener(ConcurrentQueue<string> logged) : ILoggerProvider, ILogger

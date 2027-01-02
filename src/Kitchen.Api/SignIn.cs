@@ -78,6 +78,8 @@ public static class SignIn
             options.ResponseType = OpenIdConnectResponseType.Code;
             options.ResponseMode = OpenIdConnectResponseMode.Query;
             options.UsePkce = true;
+            // Someone is waiting, and the default is a minute.
+            options.BackchannelTimeout = TimeSpan.FromSeconds(20);
             options.Scope.Add("email");
             options.MapInboundClaims = false;
             // Asking for registration is known to work at the plain sign-in address.
@@ -103,14 +105,25 @@ public static class SignIn
 
     public static void MapSignIn(this WebApplication app)
     {
-        app.MapGet("/sign-in", Results<ChallengeHttpResult, ProblemHttpResult> (string? returnUrl, bool? create) =>
+        app.MapGet("/sign-in", async Task<Results<EmptyHttpResult, RedirectHttpResult, ProblemHttpResult>> (
+            string? returnUrl, bool? create, HttpContext http) =>
         {
             returnUrl ??= "/";
             if (!RedirectHttpResult.IsLocalUrl(returnUrl))
                 return TypedResults.Problem("The address to come back to must be on this site.", statusCode: 400);
             var asked = new OpenIdConnectChallengeProperties { RedirectUri = returnUrl };
             if (create == true) asked.Prompt = "create";
-            return TypedResults.Challenge(asked, [Keycloak]);
+            try
+            {
+                await http.ChallengeAsync(Keycloak, asked);
+                return TypedResults.Empty;
+            }
+            // The first sign-in since the start asks Keycloak for its addresses.
+            catch (Exception e) when (!http.Response.HasStarted && !http.RequestAborted.IsCancellationRequested)
+            {
+                Log(http).LogWarning("Keycloak couldn't be asked to sign someone in: {Why}", e.Message);
+                return TypedResults.LocalRedirect(Failed(returnUrl));
+            }
         }).AllowAnonymous().WithTags("Signing in");
 
         app.MapPost("/sign-out", async (HttpContext http, IConfiguration settings) =>
@@ -218,19 +231,25 @@ public static class SignIn
         void Refuse(string why)
         {
             Log(context.HttpContext).LogWarning("A sign-in was refused: {Why}.", why);
-            context.Response.Redirect(context.ReturnUri ?? "/");
+            context.Response.Redirect(Failed(context.ReturnUri));
             context.HandleResponse();
         }
     }
 
-    // The page they came from still offers to sign in. Leaving the page open too long is the usual reason.
+    // Leaving Keycloak's page open too long is the usual reason.
     private static Task GoBack(RemoteFailureContext context)
     {
         Log(context.HttpContext).LogWarning("A sign-in failed: {Why}", context.Failure?.Message);
-        context.Response.Redirect(context.Properties?.RedirectUri ?? "/");
+        context.Response.Redirect(Failed(context.Properties?.RedirectUri));
         context.HandleResponse();
         return Task.CompletedTask;
     }
+
+    /// <summary>
+    /// The page they came from, which offers to try again. It is told only that it failed, whatever the reason, so that
+    /// it can't say that someone is deactivated.
+    /// </summary>
+    private static string Failed(string? returnUrl) => QueryHelpers.AddQueryString(returnUrl ?? "/", "signIn", "failed");
 
     private static ILogger Log(HttpContext http) =>
         http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(SignIn).FullName!);

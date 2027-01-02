@@ -1,11 +1,14 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { AdminView } from './AdminView'
 import { accountApi, SignedOutError, watchSignedOut, type Me } from './api'
 import { catalogue, makePlacement } from './catalogue'
 import { figuresFor, findProblems, priceOf } from './checks'
 import { FinishesEditor, NameField, UnitEditor } from './Inspector'
+import { InvitePage } from './InvitePage'
 import { readKitchenFile } from './kitchenFile'
 import { isInset, type DesignOption, type KitchenFile, type Placement, type Product, type StoredRoom } from './model'
-import { noteAddress, pageInAddress, type Page } from './pages'
+import { failedSignIn, noteAddress, pageInAddress, tokenInAddress, type Page } from './pages'
+import { PeopleView } from './PeopleView'
 import { PlanView } from './PlanView'
 import { ProductPanel } from './ProductPanel'
 import { money, placeProduct, replaceWith } from './products'
@@ -26,6 +29,19 @@ const usePage = () => pageInAddress(useSyncExternalStore(watchAddress, () => win
 
 const metres = (mm: number) => `${(mm / 1000).toFixed(1)} m`
 
+/** Where an invitation is kept while someone signs in. Only this tab has it. */
+const INVITATION = 'invitation'
+
+/** Moves an invitation out of the address, so that it isn't seen or shared by accident. */
+function takeInvitation(): string | null {
+  const token = tokenInAddress(window.location)
+  if (token) {
+    sessionStorage.setItem(INVITATION, token)
+    window.history.replaceState(null, '', window.location.pathname + window.location.search)
+  }
+  return token ?? sessionStorage.getItem(INVITATION)
+}
+
 /** What can't be saved for now, and is tried again. It goes away once everything is saved. */
 const NOT_SAVED = 'not saved'
 
@@ -40,6 +56,11 @@ export function App() {
   const [groupId, setGroupId] = useState<string | null>(() => localStorage.getItem('group'))
   const [messages, setMessages] = useState<{ about: string; text: string }[]>([])
   const [saving] = useState(() => new Saving(accountApi.me))
+  const [invitation, setInvitation] = useState(takeInvitation)
+  // Signing out, and a sign-in that goes wrong, can come back to the front page with the invitation still to be used.
+  const isInvited = window.location.pathname === '/invite' || (invitation !== null && !me?.groups.length && !me?.admin)
+  const invited = useRef(isInvited)
+  invited.current = isInvited
 
   const clear = useCallback((about: string) => setMessages(all => (all.some(m => m.about === about) ? all.filter(m => m.about !== about) : all)), [])
   const onError: OnError = useCallback((why, about) => {
@@ -49,13 +70,28 @@ export function App() {
     setMessages(all => [...all.filter(m => m.about !== (about ?? text)), { about: about ?? text, text }])
   }, [])
 
-  const check = useCallback(() => { saving.check().catch(onError) }, [saving, onError])
+  const check = useCallback(() => saving.check().then(() => undefined, onError), [saving, onError])
+
+  useEffect(() => {
+    // A second link opened in the same tab changes only the part after the #.
+    const opened = () => { if (tokenInAddress(window.location)) setInvitation(takeInvitation()) }
+    window.addEventListener('hashchange', opened)
+    return () => window.removeEventListener('hashchange', opened)
+  }, [])
+
+  useEffect(() => {
+    const address = failedSignIn(window.location.href)
+    if (address === null) return
+    window.history.replaceState(null, '', address)
+    onError("You couldn't be signed in. Try again in a few minutes. If it keeps happening, ask the person who runs this site.")
+  }, [onError])
 
   useEffect(() => {
     const stopWatching = [
       watchSignedOut(() => {
         saving.doubt()
-        setMe(now => now ?? null)
+        // An invitation starts again with signing in. Anything else stays as it is.
+        setMe(now => (invited.current ? null : now ?? null))
         setEnded(true)
       }),
       saving.watch(event => {
@@ -64,7 +100,7 @@ export function App() {
         if (event.kind === 'refused') {
           onError(`Your last change to "${event.name}" can't be saved. ${event.why.message}`)
           // What they can do in the group may have changed.
-          check()
+          void check()
         }
         if (event.kind === 'me') {
           setMe(event.me)
@@ -74,7 +110,7 @@ export function App() {
         }
       }),
     ]
-    check()
+    void check()
     return () => { for (const stop of stopWatching) stop() }
   }, [saving, check, clear, onError])
 
@@ -106,6 +142,12 @@ export function App() {
     setGroupId(id)
   }
 
+  const openInvited = (id: string) => {
+    sessionStorage.removeItem(INVITATION)
+    localStorage.setItem('group', id)
+    window.location.replace('/')
+  }
+
   const signOut = useCallback(async () => {
     // Nothing can be changed from here on, or it would be lost.
     setLeaving(true)
@@ -117,6 +159,10 @@ export function App() {
       }
       const { url } = await accountApi.signOut()
       saving.forget()
+      if (!invited.current) {
+        sessionStorage.removeItem(INVITATION)
+        setInvitation(null)
+      }
       setMe(null)
       window.location.assign(url)
     } catch (e) {
@@ -126,7 +172,7 @@ export function App() {
     }
   }, [saving, onError])
 
-  const session = useMemo(() => me && { me, saving, checks, signOut: () => void signOut() }, [me, saving, checks, signOut])
+  const session = useMemo(() => me && { me, saving, checks, refresh: check, signOut: () => void signOut() }, [me, saving, checks, check, signOut])
 
   return (
     <div className="app" inert={leaving}>
@@ -139,9 +185,10 @@ export function App() {
       {messages.map(({ about, text }) => (
         <div key={about} className="error" role="alert">{text}<button onClick={() => clear(about)}>Dismiss</button></div>
       ))}
-      {window.location.pathname === '/invite' ? <StandIn>You have been invited to plan a kitchen.</StandIn>
-        : me === null ? <StandIn><a className="button" href="/sign-in">Sign in</a></StandIn>
-        : me === undefined ? messages.length > 0 && <main className="empty"><button onClick={check}>Try again</button></main>
+      {me === undefined ? messages.length > 0 && <main className="empty"><button onClick={() => void check()}>Try again</button></main>
+        : isInvited ? (
+          <InvitePage token={invitation} me={me} onOpen={openInvited} onDead={() => sessionStorage.removeItem(INVITATION)} onAnotherAccount={() => void signOut()} />
+        ) : me === null ? <SignedOut />
         : session && (
           <SessionContext value={session}>
             <SignedIn key={session.me.id} groupId={groupId} onGroup={openGroup} onError={onError} onSuccess={clear} />
@@ -151,8 +198,29 @@ export function App() {
   )
 }
 
-/** Holds the place of a screen that isn't made yet. */
-const StandIn = ({ children }: { children: ReactNode }) => <main className="empty"><h1>Kitchen planner</h1><p>{children}</p></main>
+const SignedOut = () => (
+  <main className="welcome">
+    <h1>Kitchen planner</h1>
+    <p className="lead">Sign in to see your kitchen.</p>
+    <div className="buttons"><a className="button primary" href="/sign-in">Sign in</a></div>
+    <p className="quiet">Forgotten your password? Ask the person who runs this site for a new one.</p>
+  </main>
+)
+
+function NoGroup() {
+  const { me, signOut } = useSession()
+  return (
+    <main className="welcome">
+      <h1>Kitchen planner</h1>
+      <p className="lead">You need an invitation. Ask someone to send you a link, then open it.</p>
+      <div className="buttons">
+        {me.admin && <a className="button" href="#admin">Admin</a>}
+        <button onClick={signOut}>Sign out</button>
+      </div>
+      <p className="who">You're signed in as {me.name || me.email}.</p>
+    </main>
+  )
+}
 
 function SignedIn({ groupId, onGroup, onError, onSuccess }: {
   groupId: string | null; onGroup: (id: string) => void; onError: OnError; onSuccess: (about: string) => void
@@ -160,15 +228,15 @@ function SignedIn({ groupId, onGroup, onError, onSuccess }: {
   const { me } = useSession()
   const page = usePage()
   const group = groupToShow(me.groups, groupId)
-  if (!group) return <StandIn>You need an invitation.</StandIn>
+  const admin = page.page === 'admin' && me.admin && <AdminView onError={onError} />
+  if (!group) return admin ? <><Header page="admin" group={null} />{admin}</> : <NoGroup />
   return (
     <GroupProvider group={group}>
       {/* Starts again for each group, so that one group's rooms are never asked for in another. */}
       <Kitchens key={group.id} page={page} onError={onError} onSuccess={onSuccess} instead={
         page.page === 'notes' ? <Suspense fallback={<main className="empty" />}><NotesView chosen={page.note} onError={onError} /></Suspense>
-          : page.page === 'people' ? <StandIn>People in {group.name}</StandIn>
-          : page.page === 'admin' && me.admin ? <StandIn>Admin</StandIn>
-          : null
+          : page.page === 'people' ? <PeopleView onError={onError} />
+          : admin || null
       }>
         {me.groups.length > 1 && (
           <select aria-label="Group" value={group.id} onChange={e => onGroup(e.target.value)}>
@@ -184,15 +252,20 @@ function SignedIn({ groupId, onGroup, onError, onSuccess }: {
 function Header({ page, group, children }: { page: Page['page']; group: Group | null; children?: ReactNode }) {
   const { me, signOut } = useSession()
   const status = useSavingStatus()
-  const links = [['notes', 'Notes', noteAddress()]].filter(() => group)
+  const links = [
+    ...(group ? [['notes', 'Notes', noteAddress()], ['people', 'People', '#people']] : []),
+    ...(me.admin ? [['admin', 'Admin', '#admin']] : []),
+  ]
   return (
     <header>
       <h1>Kitchen planner</h1>
       {children}
       {group && page !== 'planner' && <a className="button" href="#">Back to the plan</a>}
       {links.map(([to, name, address]) => <a key={to} className="button" href={address} aria-current={page === to ? 'page' : undefined}>{name}</a>)}
-      <span className="status" role="status">{(group || status.waiting > 0) && savingWords(group?.canEdit ?? true, status)}</span>
-      <Account name={me.name || me.email} email={me.email} onSignOut={signOut} />
+      <div className="end">
+        <span className="status" role="status">{(group || status.waiting > 0) && savingWords(group?.canEdit ?? true, status)}</span>
+        <Account name={me.name || me.email} email={me.email} onSignOut={signOut} />
+      </div>
     </header>
   )
 }

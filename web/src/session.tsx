@@ -1,5 +1,5 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from 'react'
-import { kitchenApi, type KitchenApi, type Me, type Membership, type Role } from './api'
+import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { kitchenApi, type KitchenApi, type Look, type Me, type Membership, type PageOf, type Role } from './api'
 import type { Saving } from './saving'
 
 export type Group = Membership & { canEdit: boolean; api: KitchenApi }
@@ -13,11 +13,23 @@ export const canEdit = (role: Role) => role !== 'view'
 export const groupToShow = (groups: Membership[], remembered: string | null): Membership | null =>
   groups.find(g => g.id === remembered) ?? groups[0] ?? null
 
+/** What someone who opened an invitation can do next. */
+export function inviteStep(me: Me | null, look: Look): 'dead' | 'signIn' | 'nameGroup' | 'join' | 'member' {
+  if (look.state !== 'open') return 'dead'
+  if (!me) return 'signIn'
+  if (!look.group) return 'nameGroup'
+  return me.groups.some(g => g.id === look.group!.id) ? 'member' : 'join'
+}
+
+export const inviteLink = (origin: string, token: string) => `${origin}/invite#${token}`
+
 type Session = {
   me: Me
   saving: Saving
   /** Goes up each time the server says again who is signed in. */
   checks: number
+  /** Asks the server again, after something that changes their groups or what they can do. */
+  refresh: () => Promise<void>
   signOut: () => void
 }
 
@@ -70,4 +82,50 @@ export function useLoad<T>(ask: () => Promise<T>, got: (found: T) => void, onErr
     }, e => { if (current) onError(e) })
     return () => { current = false }
   }, [...of, checks])
+}
+
+export type Listed<T> = {
+  /** null until the first part has come. */
+  items: T[] | null
+  /** Loads the next part. Missing when there is no more, or it is on its way. */
+  more?: () => void
+  hasMore: boolean
+  change: (how: (items: T[]) => T[]) => void
+  reload: () => void
+}
+
+/** A list that comes in parts. */
+export function useList<T extends { id: string }>(ask: (after?: string) => Promise<PageOf<T>>, onError: OnError, of: unknown[]): Listed<T> {
+  const [items, setItems] = useState<T[] | null>(null)
+  const [next, setNext] = useState<string>()
+  const [loading, setLoading] = useState(false)
+  const [reloads, setReloads] = useState(0)
+  // A part that was asked for before the list started again doesn't belong in it.
+  const starts = useRef(0)
+
+  useLoad(() => ask(), page => {
+    starts.current++
+    setItems(page.items)
+    setNext(page.next)
+  }, onError, [...of, reloads])
+
+  const more = async () => {
+    const start = starts.current
+    setLoading(true)
+    try {
+      const page = await ask(next)
+      if (start !== starts.current) return
+      setItems(all => [...all!, ...page.items.filter(item => !all!.some(a => a.id === item.id))])
+      setNext(page.next)
+    } catch (e) {
+      onError(e as Error)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  return {
+    items, hasMore: next !== undefined, more: next === undefined || loading ? undefined : () => void more(),
+    change: how => setItems(all => all && how(all)), reload: () => setReloads(n => n + 1),
+  }
 }

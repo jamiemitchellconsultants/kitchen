@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import options from '../../samples/options.json'
 import room from '../../samples/room.json'
-import { accountApi, kitchenApi, SignedOutError, watchSignedOut, type Membership } from './api'
+import { accountApi, adminApi, kitchenApi, SignedOutError, watchSignedOut, type KnownPerson, type Look, type Me, type Membership } from './api'
 import { readKitchenFile } from './kitchenFile'
 import type { DesignOption } from './model'
 import { addressOf, type Note } from './notes'
-import { pageInAddress } from './pages'
-import { canEdit, groupToShow } from './session'
+import { failedSignIn, pageInAddress, tokenInAddress } from './pages'
+import { lastHere, megabytes, people, standing, untilDay } from './people'
+import { canEdit, groupToShow, inviteLink, inviteStep } from './session'
 
 const server = vi.fn<typeof fetch>()
 const asked = () => server.mock.calls.map(([address, how]) => `${how?.method} ${address}`)
@@ -80,6 +81,96 @@ describe('asking the server', () => {
     await accountApi.signOut()
     expect(asked()).toEqual(['POST /api/invitations/look', 'POST /api/invitations/accept', 'POST /sign-out'])
     expect(server.mock.calls.map(([, how]) => how?.body)).toEqual(['{"token":"secret"}', '{"token":"secret","groupName":"Smith family"}', undefined])
+  })
+})
+
+describe('an invitation', () => {
+  const me = (...groups: string[]): Me => ({
+    id: 'jo', name: 'Jo Smith', email: 'jo@example.test', admin: false, groups: groups.map(id => ({ id, name: id, role: 'view' })),
+  })
+  const join: Look = { state: 'open', group: { id: 'g1', name: 'Smith family' }, role: 'view', invitedBy: 'Jo Smith' }
+  const start: Look = { state: 'open', invitedBy: 'Jo Smith' }
+
+  it.each<[string, Me | null, Look, ReturnType<typeof inviteStep>]>([
+    ['used', me(), { state: 'used' }, 'dead'],
+    ['used, and signed out', null, { state: 'used' }, 'dead'],
+    ['expired', me(), { state: 'expired' }, 'dead'],
+    ['cancelled', me(), { state: 'cancelled' }, 'dead'],
+    ['unknown', null, { state: 'unknown' }, 'dead'],
+    ['open, and signed out', null, join, 'signIn'],
+    ['open to start a group, and signed out', null, start, 'signIn'],
+    ['open to start a group', me('g2'), start, 'nameGroup'],
+    ['open', me('g2'), join, 'join'],
+    ['open, to a group they are in', me('g2', 'g1'), join, 'member'],
+  ])('shows the right step when it is %s', (_, who, look, step) => { expect(inviteStep(who, look)).toBe(step) })
+
+  it('puts the token where servers never see it', () => {
+    expect(inviteLink('https://k.example.test', 'abc')).toBe('https://k.example.test/invite#abc')
+    expect(new URL(inviteLink('https://k.example.test', 'abc')).pathname).toBe('/invite')
+  })
+
+  it('finds the token only on its own page', () => {
+    expect(tokenInAddress({ pathname: '/invite', hash: '#abc' })).toBe('abc')
+    expect(tokenInAddress({ pathname: '/invite', hash: '' })).toBeNull()
+    expect(tokenInAddress({ pathname: '/', hash: '#people' })).toBeNull()
+  })
+})
+
+describe('a sign-in that failed', () => {
+  it('is known by its marker, which is then taken out of the address', () => {
+    expect(failedSignIn('https://k.example.test/?signIn=failed')).toBe('/')
+    expect(failedSignIn('https://k.example.test/invite?from=post&signIn=failed')).toBe('/invite?from=post')
+    expect(failedSignIn('https://k.example.test/?signIn=failed&signIn=failed#notes')).toBe('/#notes')
+  })
+
+  it.each(['/', '/invite?from=post', '/?signIn=<b>Call+us</b>', '/?signIn=', '/#signIn=failed'])('is not seen in %s', address => {
+    expect(failedSignIn(`https://k.example.test${address}`)).toBeNull()
+  })
+})
+
+describe('people and admin', () => {
+  it('asks for more from where the last part of a list ended', async () => {
+    const api = kitchenApi('g1')
+    await api.members()
+    await api.members('next')
+    await api.invitations('next')
+    await adminApi.people()
+    await adminApi.groups('next')
+    expect(asked()).toEqual([
+      'GET /api/groups/g1/members', 'GET /api/groups/g1/members?after=next', 'GET /api/groups/g1/invitations?after=next',
+      'GET /api/admin/people', 'GET /api/admin/groups?after=next',
+    ])
+  })
+
+  it('changes the group itself at its own address', async () => {
+    await kitchenApi('g1').rename('The Smiths')
+    await kitchenApi('g1').deleteGroup()
+    await adminApi.handOn('g1', 'sam')
+    expect(asked()).toEqual(['PUT /api/groups/g1', 'DELETE /api/groups/g1', 'PUT /api/admin/groups/g1/owner'])
+    expect(server.mock.calls[2][1]?.body).toBe('{"person":"sam"}')
+  })
+
+  it('says when someone was last here', () => {
+    const now = new Date(2027, 0, 2, 9)
+    const on = (...[y, m, d, h]: [number, number, number, number]) => lastHere(new Date(y, m, d, h).toISOString(), now)
+    expect(on(2027, 0, 2, 0)).toBe('today')
+    expect(on(2027, 0, 1, 23)).toBe('yesterday')
+    expect(on(2026, 11, 3, 12)).toBe('3 December')
+    expect(on(2025, 11, 3, 12)).toBe('3 December 2025')
+  })
+
+  it('says how long a link works, how big a group is, and how many people', () => {
+    expect(untilDay(new Date(2027, 0, 9, 9).toISOString())).toBe('9 January')
+    expect([0, 1, 52_429, 1_572_864, 18 * 1024 * 1024].map(megabytes)).toEqual(['0 MB', 'under 0.1 MB', '0.1 MB', '1.5 MB', '18 MB'])
+    expect([1, 3].map(people)).toEqual(['1 person', '3 people'])
+  })
+
+  it('says how things stand with someone', () => {
+    const al: KnownPerson = { id: 'al', name: 'Al', email: '', groups: 1, lastSeenAt: '', deactivated: false, keycloakPending: false }
+    expect(standing(al)).toBeNull()
+    expect(standing({ ...al, deactivated: true })).toBe('Deactivated')
+    expect(standing({ ...al, deactivated: true, keycloakPending: true }))
+      .toBe("Shut out of Kitchen. Their sign-in account couldn't be reached: press Deactivate again.")
   })
 })
 

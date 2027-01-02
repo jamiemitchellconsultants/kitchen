@@ -228,7 +228,8 @@ public class SignInTests(KitchenFactory factory) : IClassFixture<KitchenFactory>
         var (home, browser) = (await factory.NewHousehold(), factory.Browser());
         await factory.Deactivate(home.Owner);
         var back = await factory.SignInAs(browser, home.Owner, "New name", roles: ["kitchen-admin"]);
-        Assert.Equal("/", back.Headers.Location!.ToString());
+        // The same as for any other failure, so it doesn't say why.
+        Assert.Equal("/?signIn=failed", back.Headers.Location!.ToString());
         Assert.Null(SessionSet(back));
         Assert.Equal(HttpStatusCode.Unauthorized, (await browser.GetAsync("/api/me", Stop)).StatusCode);
         Assert.Equal("Made-up person", await One(factory, "select name from people where id = $1", home.Owner));
@@ -240,7 +241,45 @@ public class SignInTests(KitchenFactory factory) : IClassFixture<KitchenFactory>
         var browser = factory.Browser();
         var sent = await browser.GetAsync("/sign-in?returnUrl=/invite", Stop);
         var back = await browser.GetAsync(factory.Keycloak.Accept(sent.Headers.Location!, new() { ["sub"] = "someone" }), Stop);
-        Assert.Equal("/invite", back.Headers.Location!.ToString());
+        Assert.Equal("/invite?signIn=failed", back.Headers.Location!.ToString());
+        Assert.Null(SessionSet(back));
+    }
+
+    [Theory]
+    [InlineData("access_denied")]
+    [InlineData("temporarily_unavailable")]
+    public async Task A_sign_in_that_Keycloak_refuses_comes_back_and_says_so(string error)
+    {
+        var browser = factory.Browser();
+        var asked = await AskedOfKeycloak(browser, "/sign-in?returnUrl=/invite%3Ffrom%3Dpost");
+        var back = await browser.GetAsync(
+            $"/signin-oidc?error={error}&error_description=Not+for+the+page&state={Uri.EscapeDataString(asked["state"].ToString())}", Stop);
+        Assert.Equal(HttpStatusCode.Redirect, back.StatusCode);
+        Assert.Equal("/invite?from=post&signIn=failed", back.Headers.Location!.ToString());
+        Assert.Null(SessionSet(back));
+    }
+
+    [Fact]
+    public async Task When_Keycloak_is_away_signing_in_comes_back_and_says_so()
+    {
+        await using var api = new KitchenFactory { KeycloakIsAway = true };
+        foreach (var (asked, back) in new[] { ("/sign-in", "/?signIn=failed"), ("/sign-in?create=true&returnUrl=/invite", "/invite?signIn=failed") })
+        {
+            var response = await api.Browser().GetAsync(asked, Stop);
+            Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+            Assert.Equal(back, response.Headers.Location!.ToString());
+        }
+        Assert.Contains(api.Logged, line => line.Contains("Keycloak couldn't be asked to sign someone in"));
+        Assert.Equal(HttpStatusCode.BadRequest, (await api.Browser().GetAsync("/sign-in?returnUrl=//evil.example.test", Stop)).StatusCode);
+    }
+
+    [Fact]
+    public async Task When_Keycloak_goes_away_during_a_sign_in_it_comes_back_and_says_so()
+    {
+        await using var api = new KitchenFactory();
+        api.Keycloak.Meanwhile = () => throw new HttpRequestException("Connection refused");
+        var back = await api.SignInAs(api.Browser(), Guid.NewGuid(), returnUrl: "/invite");
+        Assert.Equal("/invite?signIn=failed", back.Headers.Location!.ToString());
         Assert.Null(SessionSet(back));
     }
 
@@ -250,7 +289,7 @@ public class SignInTests(KitchenFactory factory) : IClassFixture<KitchenFactory>
         var browser = factory.Browser();
         var sent = await factory.Nobody().GetAsync("/sign-in", Stop);
         var back = await browser.GetAsync(factory.Keycloak.Accept(sent.Headers.Location!, new() { ["sub"] = Guid.NewGuid().ToString() }), Stop);
-        Assert.Equal(HttpStatusCode.Redirect, back.StatusCode);
+        Assert.Equal("/?signIn=failed", back.Headers.Location!.ToString());
         Assert.Null(SessionSet(back));
         Assert.Equal(HttpStatusCode.Unauthorized, (await browser.GetAsync("/api/me", Stop)).StatusCode);
     }
@@ -477,7 +516,7 @@ public class SignInTests(KitchenFactory factory) : IClassFixture<KitchenFactory>
         var sent = await browser.GetAsync("/sign-in", Stop);
         var state = QueryHelpers.ParseQuery(sent.Headers.Location!.Query)["state"].ToString();
         var refused = await browser.GetAsync($"/signin-oidc?code={QueryHelpers.ParseQuery(used)["code"]}&state={Uri.EscapeDataString(state)}", Stop);
-        Assert.Equal("/", refused.Headers.Location!.ToString());
+        Assert.Equal("/?signIn=failed", refused.Headers.Location!.ToString());
         Assert.Contains(api.Logged, line => line.Contains("invalid_grant"));
         await browser.PostAsync("/sign-out", null, Stop);
 
