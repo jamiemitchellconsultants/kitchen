@@ -95,4 +95,55 @@ public class ValidationTests
         var wall = finishes with { Doors = "#ffffff", WallDoors = colour };
         Assert.Equal(!valid, Validation.Check(new DesignOption("Test", "", [], wall)).ContainsKey("finishes.wallDoors"));
     }
+
+    private static Dictionary<string, string[]> Soon(Func<Dictionary<string, string[]>> check)
+    {
+        var checking = Task.Run(check, TestContext.Current.CancellationToken);
+        Assert.True(checking.Wait(TimeSpan.FromSeconds(2), TestContext.Current.CancellationToken), "It takes too long.");
+        return checking.Result;
+    }
+
+    private static Corner[] Round(int corners) => [.. Enumerable.Range(0, corners)
+        .Select(i => 2 * Math.PI * i / corners).Select(angle => new Corner((int)(40_000 * Math.Cos(angle)), (int)(40_000 * Math.Sin(angle))))];
+
+    private static DesignOption Design(int placements = 0, string notes = "") => new("Test", notes,
+        [.. Enumerable.Repeat(new Placement(UnitKind.Base, "Unit", 600, 600, 870, 0, 0, 0, 0), placements)]);
+
+    [Fact]
+    public void Accepts_as_many_of_everything_as_it_says()
+    {
+        var windows = Enumerable.Range(0, 200).Select(i => Window(wall: i % 4, offset: i / 4 * 50, width: 50)).ToArray();
+        var room = RoomWith(openings: windows) with { Services = [.. Enumerable.Repeat(new ServicePoint(ServiceKind.Water, 0, 0, 0), 200)] };
+        Assert.Empty(Soon(() => Validation.Check(room)));
+        Assert.Empty(Soon(() => Validation.Check(RoomWith(Round(500)))));
+        Assert.Empty(Soon(() => Validation.Check(Design(1000, new string('x', 20_000)))));
+    }
+
+    [Theory]
+    [InlineData(501)]
+    [InlineData(100_000)]
+    public void Refuses_too_many_of_anything_before_looking_at_them(int count)
+    {
+        static void Only(string field, Dictionary<string, string[]> errors) =>
+            Assert.Contains("at most", Assert.Single(Assert.Single(errors, error => error.Key == field).Value));
+
+        var (corners, openings) = (Round(count), Enumerable.Repeat(Window(), count).ToArray());
+        Only("corners", Soon(() => Validation.Check(RoomWith(corners))));
+        Only("openings", Soon(() => Validation.Check(RoomWith(openings: openings))));
+        var services = RoomWith() with { Services = [.. Enumerable.Repeat(new ServicePoint(ServiceKind.Water, -1, 0, -1), count)] };
+        Only("services", Soon(() => Validation.Check(services)));
+        Only("placements", Soon(() => Validation.Check(Design(count + 500))));
+    }
+
+    [Fact]
+    public void Says_only_the_first_thing_that_an_opening_overlaps()
+    {
+        var errors = Validation.Check(RoomWith(openings: [.. Enumerable.Repeat(Window(), 200)]));
+        Assert.Equal(199, errors.Count);
+        Assert.All(errors.Values, messages => Assert.Equal("Overlaps openings[0].", Assert.Single(messages)));
+    }
+
+    [Fact]
+    public void Limits_the_notes_of_a_design() =>
+        Assert.Equal("notes", Assert.Single(Validation.Check(Design(notes: new string('x', 20_001)))).Key);
 }

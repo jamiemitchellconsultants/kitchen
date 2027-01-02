@@ -6,14 +6,18 @@ public static class Validation
     // arithmetic far away from overflow.
     public const int MaxLength = 50_000;
 
+    // Far more than a real kitchen has. Checking compares each corner and opening with the others.
+    private const int MaxCorners = 500, MaxOpenings = 200, MaxServices = 200, MaxPlacements = 1000;
+    private const int MaxNotes = 20_000;
+
     public static Dictionary<string, string[]> Check(Room room)
     {
         var errors = new Errors();
         errors.Name("name", room.Name);
         errors.Size("ceilingHeight", room.CeilingHeight);
 
-        if (errors.HasNull("corners", room.Corners) | errors.HasNull("openings", room.Openings)
-            | errors.HasNull("services", room.Services))
+        if (errors.IsBadList("corners", room.Corners, MaxCorners) | errors.IsBadList("openings", room.Openings, MaxOpenings)
+            | errors.IsBadList("services", room.Services, MaxServices))
             return errors.ToDictionary();
 
         var corners = room.Corners;
@@ -64,13 +68,14 @@ public static class Validation
     {
         var errors = new Errors();
         errors.Name("name", option.Name);
+        if (option.Notes.Length > MaxNotes) errors.Add("notes", $"Must be at most {MaxNotes} characters.");
         if (option.Finishes is { } finishes)
         {
             errors.Colour("finishes.doors", finishes.Doors);
             errors.Colour("finishes.walls", finishes.Walls);
             if (finishes.WallDoors is { } wallDoors) errors.Colour("finishes.wallDoors", wallDoors);
         }
-        if (errors.HasNull("placements", option.Placements)) return errors.ToDictionary();
+        if (errors.IsBadList("placements", option.Placements, MaxPlacements)) return errors.ToDictionary();
 
         for (var i = 0; i < option.Placements.Count; i++)
         {
@@ -126,7 +131,11 @@ public static class Validation
                 if (other.Wall == o.Wall
                     && o.Offset < (long)other.Offset + other.Width && other.Offset < (long)o.Offset + o.Width
                     && o.Sill < (long)other.Sill + other.Height && other.Sill < (long)o.Sill + o.Height)
+                {
                     errors.Add(at, $"Overlaps openings[{j}].");
+                    // One is enough to put right, and naming them all grows with the square of how many there are.
+                    break;
+                }
             }
         }
     }
@@ -191,9 +200,15 @@ public static class Validation
             list.Add(message);
         }
 
-        // The JSON reader rejects null fields but lets null list items through.
-        public bool HasNull<T>(string field, IReadOnlyList<T> items) where T : class
+        /// <summary>Whether it is no use looking at each item.</summary>
+        public bool IsBadList<T>(string field, IReadOnlyList<T> items, int most) where T : class
         {
+            if (items.Count > most)
+            {
+                Add(field, $"Must have at most {most}.");
+                return true;
+            }
+            // The JSON reader rejects null fields but lets null list items through.
             if (!items.Any(item => item is null)) return false;
             Add(field, "Must not contain null.");
             return true;

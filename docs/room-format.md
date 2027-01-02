@@ -28,6 +28,8 @@ corner 0 ──── wall 0 ──── corner 1       └─→ X
 | `openings` | Doors, windows and open archways |
 | `services` | Where water, waste, gas, electricity, extraction, a boiler or a radiator is |
 
+A room can have up to 500 `corners`, 200 `openings` and 200 `services`.
+
 An opening's `offset` is the distance along its wall from the wall's first corner to the near edge of
 the opening. Its `sill` is the height of its bottom edge, so a door has a sill of 0. Doors open into the room.
 A door can have a `hinge`, `left` or `right`, which is its side seen from inside the room. Without it, the planner keeps
@@ -35,7 +37,8 @@ clear the whole square that the door could swing through.
 
 ## Design option
 
-An option has a `name`, `notes`, a list of `placements` and, if you like, `finishes` and `locked`. Each placement is a cabinet, worktop or appliance:
+An option has a `name`, `notes` of up to 20,000 characters, a list of up to 1,000 `placements` and, if you like, `finishes` and
+`locked`. Each placement is a cabinet, worktop or appliance:
 
 | Field | Meaning |
 | --- | --- |
