@@ -31,17 +31,25 @@ public static partial class Notes
         notes.MapGet("/", (Guid group, Store store) => store.Notes(group)).Needs(GroupRole.View);
         notes.MapGet("/{name}", async (Guid group, string name, Store store, InHand inHand, HttpContext http) =>
         {
-            if (!GoodName().IsMatch(name) || await store.NoteSize(group, name) is not { } size) return Results.NotFound();
-            if (await inHand.Read(http.Visitor().Person, size, http.RequestAborted) is not { } turn) return Busy();
-            // Until the last of it has been sent. Someone who reads it too slowly is cut off, because others wait for the space.
-            http.Response.RegisterForDispose(turn);
+            if (!GoodName().IsMatch(name)) return Results.NotFound();
+            NoteFile? note = null;
+            while (note is null)
+            {
+                if (await store.NoteSize(group, name) is not { } size) return Results.NotFound();
+                if (await inHand.Read(http.Visitor().Person, size, http.RequestAborted) is not { } turn) return Busy();
+                // Until the last of it has been sent.
+                http.Response.RegisterForDispose(turn);
+                note = await store.Note(group, name, size);
+                // While it waited it was deleted, or replaced by a bigger one, which needs more space.
+                if (note is null) turn.Dispose();
+            }
+            http.Response.RegisterForDispose(note.Content);
+            // Someone who reads it too slowly is cut off, because others wait for the space.
             var late = new CancellationTokenSource(inHand.FileTime);
             http.Response.RegisterForDispose(late);
             late.Token.Register(http.Abort);
-            if (await store.Note(group, name) is not { } note) return Results.NotFound();
             http.Response.Headers.CacheControl = Kept;
-            // As a stream it goes a little at a time. Bytes are all copied to the web server's memory first.
-            return Results.Stream(new MemoryStream(note.Content), Types[name[(name.LastIndexOf('.') + 1)..]],
+            return Results.Stream(note.Content, Types[name[(name.LastIndexOf('.') + 1)..]],
                 entityTag: new EntityTagHeaderValue($"\"{note.UpdatedAt.Ticks:x}\""));
         }).Needs(GroupRole.View);
         notes.MapPut("/{name}", async (
@@ -59,17 +67,19 @@ public static partial class Notes
             if (turn is null) return Busy();
             using var late = CancellationTokenSource.CreateLinkedTokenSource(http.RequestAborted);
             late.CancelAfter(inHand.FileTime);
-            ReadOnlyMemory<byte> content;
+            Pieces received;
             try
             {
-                content = await Receive(http.Request.Body, (int)size, late.Token);
+                // Anyone can say that a large file is coming and then not send it, so its size is only the most that is read.
+                received = await Pieces.Receive(http.Request.Body, size, late.Token);
             }
             catch (OperationCanceledException) when (!http.RequestAborted.IsCancellationRequested)
             {
                 return Results.Problem("The file took too long to arrive. Try again on a faster connection.", statusCode: 408);
             }
+            using var content = received;
             if (content.Length > size) return TooBig(http);
-            if (content.IsEmpty) return Refused("The file is empty.");
+            if (content.Length == 0) return Refused("The file is empty.");
             if (content.Length < http.Request.ContentLength) return Refused("Only part of the file arrived. Try again.");
             var limit = settings.GetValue("Limits:NotesPerGroup", MaxGroupSize);
             return await store.SaveNote(group, name, title.Trim(), where, outOfDate ?? false, content, limit) switch
@@ -83,23 +93,6 @@ public static partial class Notes
         }).Produces<StoredNote>().Needs(GroupRole.Edit).TakesUpTo(MaxSize);
         notes.MapDelete("/{name}", async (Guid group, string name, Store store) =>
             await store.DeleteNote(group, name) ? Results.NoContent() : Results.NotFound()).Needs(GroupRole.Edit);
-    }
-
-    /// <summary>
-    /// Reads what is sent, and stops once it is over the size that was expected. It takes up memory only as it arrives,
-    /// because anyone can say that a large file is coming and then not send it.
-    /// </summary>
-    internal static async Task<ReadOnlyMemory<byte>> Receive(Stream body, int expected, CancellationToken cancel)
-    {
-        const int start = 64 * 1024;
-        var (content, length) = (new byte[Math.Min(start, expected + 1)], 0);
-        while (true)
-        {
-            var read = await body.ReadAsync(content.AsMemory(length), cancel);
-            length += read;
-            if (read == 0 || length > expected) return content.AsMemory(0, length);
-            if (length == content.Length) Array.Resize(ref content, (int)Math.Min(length * 4L, expected + 1));
-        }
     }
 
     private static IResult Refused(string why) => Results.Problem(why, statusCode: 400);

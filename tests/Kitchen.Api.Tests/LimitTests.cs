@@ -213,6 +213,23 @@ public class LimitTests : IAsyncLifetime
         Assert.All(await Task.WhenAll(asked), answer => Assert.Equal(HttpStatusCode.OK, answer.StatusCode));
     }
 
+    private sealed class QuickShop : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancel) =>
+            Task.FromResult(new HttpResponseMessage { Content = new StringContent("<h1>Oven</h1>", Encoding.UTF8, "text/html"), RequestMessage = request });
+    }
+
+    [Fact]
+    public async Task Links_sent_together_are_all_read_up_to_the_limit_for_a_minute()
+    {
+        await using var api = new KitchenFactory { Shops = new QuickShop() };
+        var home = (await api.NewHousehold()).Client;
+        var answers = await Task.WhenAll(Enumerable.Range(0, 31).Select(_ =>
+            home.PostAsJsonAsync("products/read", new JsonObject { ["url"] = "https://shop.example/" }, Stop)));
+        Assert.Equal(30, answers.Count(answer => answer.StatusCode == HttpStatusCode.OK));
+        Assert.Single(answers, answer => answer.StatusCode == HttpStatusCode.TooManyRequests);
+    }
+
     [Fact]
     public async Task A_character_that_cannot_be_kept_is_refused_wherever_it_is()
     {

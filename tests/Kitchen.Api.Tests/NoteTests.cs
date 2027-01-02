@@ -184,17 +184,17 @@ public class NoteTests(KitchenFactory factory) : IClassFixture<KitchenFactory>, 
             Assert.Equal(2_000_000, (await (await asked).Content.ReadAsByteArrayAsync(Stop)).Length)));
     }
 
-    private static KitchenFactory With(string inHand = "150", string wait = "00:00:30", string time = "00:05:00") => new()
+    private static KitchenFactory With(string inHand = "150", string each = "60", string wait = "00:00:30", string time = "00:05:00") => new()
     {
-        Settings = { ["Limits:FilesInHand"] = inHand, ["Limits:Wait"] = wait, ["Limits:FileTime"] = time },
+        Settings = { ["Limits:FilesInHand"] = inHand, ["Limits:FilesForEach"] = each, ["Limits:Wait"] = wait, ["Limits:FileTime"] = time },
     };
 
     [Fact]
     public async Task Everyones_files_share_the_space_and_one_that_waits_too_long_is_told()
     {
-        await using var small = With(inHand: "3", wait: "00:00:00.5");
+        await using var small = With(inHand: "3", each: "3", wait: "00:00:00.5");
         var (home, other) = ((await small.NewHousehold()).Client, (await small.NewHousehold()).Client);
-        // Sending 1.5 MB takes 2 MB.
+        // This takes 2 MB.
         var file = new Slow(1_500_000, 10);
         var sent = home.PutAsync("notes/a.png?title=A&section=photos", file, Stop);
         try
@@ -212,6 +212,72 @@ public class NoteTests(KitchenFactory factory) : IClassFixture<KitchenFactory>, 
 
         async Task<HttpStatusCode> PutSmall(int size) =>
             (await other.PutAsync("notes/b.png?title=B&section=photos", new ByteArrayContent(new byte[size]), Stop)).StatusCode;
+    }
+
+    [Fact]
+    public async Task One_persons_big_files_leave_space_for_everyone_else()
+    {
+        // As with the real limits, where one person's largest files would come to more than their share.
+        await using var small = With(inHand: "5", each: "2");
+        var (home, other) = ((await small.NewHousehold()).Client, (await small.NewHousehold()).Client);
+        (await home.PutAsync("notes/small.png?title=A&section=photos", new ByteArrayContent([1]), Stop)).EnsureSuccessStatusCode();
+        // Each takes 2 MB, so the second waits for the first, and would fit otherwise.
+        Slow[] files = [new(1_500_000, 10), new(1_500_000, 10)];
+        var sent = files.Select((file, i) => home.PutAsync($"notes/{i}.png?title=A&section=photos", file, Stop)).ToList();
+        Task<HttpResponseMessage> reading = null!;
+        try
+        {
+            await KitchenFactory.Until(async () => await Waits(reading = home.GetAsync("notes/small.png", Stop)));
+            Assert.Equal(HttpStatusCode.OK, (await other.PutAsync("notes/b.png?title=B&section=photos", new ByteArrayContent(new byte[1_500_000]), Stop)).StatusCode);
+        }
+        finally
+        {
+            foreach (var file in files) file.SendTheRest();
+        }
+        Assert.All(await Task.WhenAll(sent.Append(reading)), response => Assert.Equal(HttpStatusCode.OK, response.StatusCode));
+    }
+
+    [Fact]
+    public async Task A_file_that_grew_while_it_waited_waits_for_the_space_it_needs_now()
+    {
+        await using var small = With(inHand: "3", each: "3");
+        var (home, first, second) = (await small.NewHousehold(), (await small.NewHousehold()).Client, (await small.NewHousehold()).Client);
+        (await home.Client.PutAsync("notes/a.png?title=A&section=photos", new ByteArrayContent([1]), Stop)).EnsureSuccessStatusCode();
+        // These take 1 MB and 2 MB, which is all there is.
+        Slow[] files = [new(1000, 10), new(1_500_000, 10)];
+        var sent = new[] { first, second }.Select((person, i) => person.PutAsync("notes/b.png?title=B&section=photos", files[i], Stop)).ToList();
+        try
+        {
+            Task<HttpResponseMessage> reading = null!;
+            await KitchenFactory.Until(async () => await Waits(reading = home.Client.GetAsync("notes/a.png", Stop)));
+            await small.Run("update notes set content = decode(repeat('ab', 2500000), 'hex') where group_id = $1", home.Group);
+            files[0].SendTheRest();
+            Assert.Equal(HttpStatusCode.OK, (await sent[0]).StatusCode);
+            Assert.True(await Waits(reading));
+
+            files[1].SendTheRest();
+            Assert.Equal(2_500_000, (await (await reading).Content.ReadAsByteArrayAsync(Stop)).Length);
+        }
+        finally
+        {
+            foreach (var file in files) file.SendTheRest();
+        }
+        Assert.Equal(HttpStatusCode.OK, (await sent[1]).StatusCode);
+    }
+
+    [Theory]
+    [InlineData(1_000)]
+    [InlineData(17 * 1024 * 1024)]
+    [InlineData(20 * 1024 * 1024)]
+    public async Task A_file_never_takes_up_more_than_is_counted_for_it(int size)
+    {
+        var body = new MemoryStream(new byte[size]);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var receiving = Pieces.Receive(body, size, Stop);
+        Assert.True(receiving.IsCompleted);
+        var most = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.Equal(size, (await receiving).Length);
+        Assert.InRange(most, 0, size * 1.05 + 150_000);
     }
 
     [Fact]
@@ -248,11 +314,44 @@ public class NoteTests(KitchenFactory factory) : IClassFixture<KitchenFactory>, 
     {
         var body = new MemoryStream(new byte[arrives]);
         var before = GC.GetAllocatedBytesForCurrentThread();
-        var receiving = Notes.Receive(body, 20 * 1024 * 1024, Stop);
+        var receiving = Pieces.Receive(body, 20 * 1024 * 1024, Stop);
         // Nothing is waited for, so all of it was on this thread.
         Assert.True(receiving.IsCompleted);
-        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, arrives * 6L + 100_000);
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, arrives * 1.05 + 150_000);
         Assert.Equal(arrives, (await receiving).Length);
+    }
+
+    [Fact]
+    public async Task The_space_of_a_file_that_is_done_with_is_used_again()
+    {
+        const int size = 10_000_000;
+        (await Pieces.Receive(new MemoryStream(new byte[size]), size, Stop)).Dispose();
+        var body = new MemoryStream(new byte[size]);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var receiving = Pieces.Receive(body, size, Stop);
+        Assert.True(receiving.IsCompleted);
+        // Other tests may have taken a little of it.
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, size / 2);
+        (await receiving).Dispose();
+    }
+
+    [Fact]
+    public async Task A_file_in_pieces_reads_like_any_other()
+    {
+        var content = new byte[200_000];
+        new Random(1).NextBytes(content);
+        var file = await Pieces.Receive(new MemoryStream(content), content.Length, Stop);
+        var copy = new MemoryStream();
+        file.CopyTo(copy);
+        Assert.Equal(content, copy.ToArray());
+        Assert.Equal(-1, file.ReadByte());
+        file.Seek(-70_000, SeekOrigin.End);
+        var end = new byte[70_000];
+        await file.ReadExactlyAsync(end, Stop);
+        Assert.Equal(content[^70_000..], end);
+
+        // One more piece at most shows that there is more.
+        Assert.InRange((await Pieces.Receive(new MemoryStream(content), 100_000, Stop)).Length, 100_001, 165_536);
     }
 
     [Fact]

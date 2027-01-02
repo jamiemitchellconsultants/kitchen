@@ -116,20 +116,23 @@ public sealed class Store(NpgsqlDataSource db, JsonSerializerOptions json)
         (await Query("select length(content) from notes where group_id = $1 and name = $2", r => (int?)r.GetInt32(0), Id(group), Text(name)))
         .SingleOrDefault();
 
-    public async Task<NoteFile?> Note(Guid group, string name)
+    /// <summary>Returns null when there is none, or it is over the size, in bytes.</summary>
+    public async Task<NoteFile?> Note(Guid group, string name, int most)
     {
-        await using var command = db.CreateCommand("select updated_at, content from notes where group_id = $1 and name = $2");
-        command.Parameters.AddRange(new[] { Id(group), Text(name) });
-        // In order, or the whole row is kept in memory beside the file.
+        await using var command = db.CreateCommand(
+            "select updated_at, content from notes where group_id = $1 and name = $2 and length(content) <= $3");
+        command.Parameters.AddRange(new[] { Id(group), Text(name), new() { Value = most } });
+        // In order, so that the file comes a little at a time.
         await using var reader = await command.ExecuteReaderAsync(CommandBehavior.SequentialAccess);
-        return await reader.ReadAsync() ? new(UpdatedAt: reader.GetDateTime(0), Content: await reader.GetFieldValueAsync<byte[]>(1)) : null;
+        return await reader.ReadAsync()
+            ? new(UpdatedAt: reader.GetDateTime(0), Content: await Pieces.Receive(reader.GetStream(1), most, CancellationToken.None)) : null;
     }
 
     /// <summary>
     /// Saves nothing when there is no such group, or when its notes would be too many or come to more than the limit, in bytes.
     /// </summary>
     public async Task<Added<StoredNote>> SaveNote(
-        Guid group, string name, string title, NoteSection section, bool outOfDate, ReadOnlyMemory<byte> content, long limit)
+        Guid group, string name, string title, NoteSection section, bool outOfDate, Pieces content, long limit)
     {
         await using var connection = await db.OpenConnectionAsync();
         await using var transaction = await connection.BeginTransactionAsync();
@@ -151,7 +154,7 @@ public sealed class Store(NpgsqlDataSource db, JsonSerializerOptions json)
             on conflict (group_id, name) do update
                 set title = $3, section = $4, out_of_date = $5, content = $6, updated_at = now()
             returning {NoteColumns}
-            """, Id(group), Text(name), Text(title), Text(section.ToString()), new() { Value = outOfDate }, new() { Value = content });
+            """, Id(group), Text(name), Text(title), Text(section.ToString()), new() { Value = outOfDate }, new() { Value = content, NpgsqlDbType = NpgsqlDbType.Bytea });
         StoredNote saved;
         await using (var reader = await save.ExecuteReaderAsync())
         {
@@ -238,7 +241,7 @@ public sealed class Store(NpgsqlDataSource db, JsonSerializerOptions json)
         new(r.GetGuid(0), r.GetGuid(1), r.GetDateTime(2), JsonSerializer.Deserialize<DesignOption>(r.GetString(3), json)!);
 }
 
-public record NoteFile(byte[] Content, DateTime UpdatedAt);
+public record NoteFile(Pieces Content, DateTime UpdatedAt);
 
 /// <summary>What came of adding something. There is no place for it when what it belongs to isn't there.</summary>
 public enum Addition { Done, NoPlace, TooMany, TooBig }

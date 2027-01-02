@@ -9,6 +9,8 @@
     <PackageReference Include="Npgsql" Version="10.0.4" />
   </ItemGroup>
   <ItemGroup>
+    <!-- Of a container's memory. The rest is for the processes that read shops' pages. See InHand.cs. -->
+    <RuntimeHostConfigurationOption Include="System.GC.HeapHardLimitPercent" Value="45" />
     <InternalsVisibleTo Include="Kitchen.Api.Tests" />
   </ItemGroup>
 </Project>
