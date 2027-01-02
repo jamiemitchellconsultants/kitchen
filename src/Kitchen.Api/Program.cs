@@ -43,7 +43,7 @@ app.UseExceptionHandler(new ExceptionHandlerOptions
     StatusCodeSelector = exception => exception is BadHttpRequestException bad ? bad.StatusCode : 500,
 });
 app.UseStatusCodePages();
-await app.Services.GetRequiredService<Store>().CreateTables();
+await Schema.Apply(app.Services.GetRequiredService<NpgsqlDataSource>());
 
 // The planner, when the Docker image has built it into wwwroot.
 app.UseDefaultFiles();

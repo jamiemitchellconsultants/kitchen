@@ -7,36 +7,6 @@ namespace Kitchen.Api;
 /// <summary>Keeps rooms and options as JSON documents, in the same shape the API uses.</summary>
 public sealed class Store(NpgsqlDataSource db, JsonSerializerOptions json)
 {
-    public async Task CreateTables()
-    {
-        // Copies that start together take turns, because "if not exists" can still collide on an empty database.
-        await using var command = db.CreateCommand("""
-            select pg_advisory_xact_lock(5459487);
-            create table if not exists rooms (
-                id uuid primary key,
-                updated_at timestamptz not null default now(),
-                document jsonb not null);
-            create table if not exists options (
-                id uuid primary key,
-                room_id uuid not null references rooms(id) on delete cascade,
-                updated_at timestamptz not null default now(),
-                document jsonb not null);
-            create table if not exists products (
-                id uuid primary key,
-                updated_at timestamptz not null default now(),
-                document jsonb not null);
-            create table if not exists notes (
-                name text primary key,
-                updated_at timestamptz not null default now(),
-                title text not null,
-                section text not null,
-                out_of_date boolean not null,
-                content bytea not null);
-            create index if not exists options_room_id on options(room_id);
-            """);
-        await command.ExecuteNonQueryAsync();
-    }
-
     public async Task Ping()
     {
         await using var command = db.CreateCommand("select 1");
