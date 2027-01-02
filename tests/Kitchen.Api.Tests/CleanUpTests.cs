@@ -6,13 +6,21 @@ using Microsoft.Extensions.Time.Testing;
 namespace Kitchen.Api.Tests;
 
 /// <summary>Deletes accounts that nobody invited, and no others.</summary>
-public class CleanUpTests
+public class CleanUpTests : IAsyncLifetime
 {
     private static readonly DateTimeOffset Now = new(2027, 1, 10, 12, 0, 0, TimeSpan.Zero);
 
     private static CancellationToken Stop => TestContext.Current.CancellationToken;
 
-    private static KitchenFactory Start() => new() { Clock = new FakeTimeProvider(Now) };
+    /// <summary>A database of its own, because the time here is later, and links that other tests made would have expired.</summary>
+    private EmptyDatabase database = null!;
+
+    public async ValueTask InitializeAsync() => database = await EmptyDatabase.Create();
+
+    public ValueTask DisposeAsync() => database.DisposeAsync();
+
+    private KitchenFactory Start(FakeTimeProvider? clock = null) =>
+        new() { Clock = clock ?? new FakeTimeProvider(Now), Settings = { ["ConnectionStrings:Kitchen"] = database.Connection } };
 
     private static CleanUp CleanUpOf(KitchenFactory api) => api.Services.GetServices<IHostedService>().OfType<CleanUp>().Single();
 
@@ -131,11 +139,34 @@ public class CleanUpTests
         Assert.Equal(["disable", "delete"], api.KeycloakAdmin.AskedAbout(person));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Labels_of_links_that_are_not_open_go(bool keycloakAnswers)
+    {
+        await using var api = Start();
+        var home = await api.NewHousehold();
+        // As they were kept before, when a label stayed for good.
+        await api.Run($"""
+            insert into invitations (id, token_hash, label, group_id, role, created_by, expires_at, accepted_at, accepted_by, cancelled_at)
+            select gen_random_uuid(), uuid_send(gen_random_uuid()), label, $1, 'view', $2, '{Now:O}'::timestamptz + expires, used, case when used is not null then $2 end, cancelled
+            from (values ('Open', interval '1 second', null::timestamptz, null::timestamptz), ('Expired', interval '0', null, null),
+                ('Used', interval '1 day', now(), null), ('Cancelled', interval '1 day', null, now())) old (label, expires, used, cancelled)
+            """, home.Group, home.Owner);
+        if (!keycloakAnswers) api.KeycloakAdmin.GoAway();
+        for (var i = 0; i < 2; i++)
+        {
+            await CleanUpOf(api).Run(Stop);
+            Assert.Equal(["", "", "", "Open"], await api.Read<string>("select label from invitations order by label"));
+        }
+    }
+
     [Fact]
     public async Task It_runs_every_hour_and_outlives_an_absent_Keycloak()
     {
         var clock = new FakeTimeProvider(Now);
-        await using var api = new KitchenFactory { Clock = clock, Settings = { ["CleanUp:Every"] = "" } };
+        await using var api = Start(clock);
+        api.Settings["CleanUp:Every"] = "";
         var stranger = Stranger(api);
         static Task Until(Func<bool> done) => KitchenFactory.Until(() => Task.FromResult(done()));
 
@@ -158,7 +189,7 @@ public class CleanUpTests
     public async Task It_never_runs_in_tests_that_do_not_ask()
     {
         var clock = new FakeTimeProvider(Now);
-        await using var api = new KitchenFactory { Clock = clock };
+        await using var api = Start(clock);
         Stranger(api);
         Assert.Equal(HttpStatusCode.OK, (await api.Nobody().GetAsync("/health", Stop)).StatusCode);
         clock.Advance(TimeSpan.FromDays(365));

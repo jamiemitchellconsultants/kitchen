@@ -433,7 +433,7 @@ public class AdminTests(KitchenFactory factory) : IClassFixture<KitchenFactory>,
     private async Task<(Guid Id, string Name, string Email, HttpClient Browser)> Invited(Household home)
     {
         var (id, browser) = (Guid.NewGuid(), factory.Browser());
-        var (name, email) = ($"Jo Smith {id:n}", $"jo-{id:n}@post.example.test");
+        var (name, email) = ($"Jo_Smith% {id:n}", $"jo-{id:n}@post.example.test");
         var link = await Made(home.Client, "invitations", new() { ["role"] = "edit", ["label"] = $"{name}, {email}" });
         await factory.SignInAs(browser, id, name, email);
         (await browser.PostAsJsonAsync("/api/invitations/accept", new JsonObject { ["token"] = (string)link["token"]! }, Stop)).EnsureSuccessStatusCode();
@@ -451,6 +451,16 @@ public class AdminTests(KitchenFactory factory) : IClassFixture<KitchenFactory>,
         var (waiting, used) = (await Made(theirs, "invitations", new() { ["role"] = "view" }), await Made(theirs, "invitations", new() { ["role"] = "view" }));
         var friend = factory.As(Guid.NewGuid());
         (await friend.PostAsJsonAsync("/api/invitations/accept", new JsonObject { ["token"] = (string)used["token"]! }, Stop)).EnsureSuccessStatusCode();
+        // Links that were meant for them and that they didn't use. The cancelled one is from before labels were emptied.
+        async Task<Guid> Labelled(string label) =>
+            (Guid)(await Made(home.Client, "invitations", new() { ["role"] = "view", ["label"] = label }))["id"]!;
+        var (expired, cancelled) = (await Labelled(name), await Labelled($"For {email.ToUpperInvariant()}"));
+        await factory.Run("update invitations set expires_at = now() - interval '1 minute' where id = $1", expired);
+        await factory.Run("update invitations set cancelled_at = now() where id = $1", cancelled);
+        foreach (var label in new[] { $"{name.ToUpperInvariant()} (again)", email }) await Labelled(label);
+        // Only a pattern would find the name or address in these.
+        string[] others = [name.Replace('_', 'x').Replace("%", "yy"), email.Replace('.', 'x')];
+        foreach (var label in others) await Labelled(label);
         Assert.Equal(["invitations", "people"], await TablesWith(name));
         Assert.Equal(["invitations", "people"], await TablesWith(email));
 
@@ -461,6 +471,11 @@ public class AdminTests(KitchenFactory factory) : IClassFixture<KitchenFactory>,
         Assert.Empty(await TablesWith(email));
         Assert.Equal([true], await factory.Read<bool>(
             "select deleted_at is not null and deactivated_at is not null and sessions_from is not null and not keycloak_pending from people where id = $1", jo));
+        // When they were last here is gone too.
+        Assert.Equal([true], await factory.Read<bool>("select last_seen_at = deleted_at from people where id = $1", jo));
+        // The links that are still open work on, and the others' labels are untouched.
+        var open = await Everything(home.Client, "invitations");
+        Assert.Equal(["", "", .. others.Order()], open.Select(link => (string)link["label"]!).Order());
 
         // They are in no list, and nobody is without a name in one.
         Assert.DoesNotContain(await Everything(admin, "/api/admin/people"), row => (Guid)row["id"]! == jo || (string)row["name"]! == "");
@@ -513,6 +528,26 @@ public class AdminTests(KitchenFactory factory) : IClassFixture<KitchenFactory>,
         Assert.Single(await Kept(home.Owner));
         foreach (var gone in new[] { home.Owner, Guid.NewGuid() }) Assert.Equal(HttpStatusCode.NotFound, (await Delete(admin, gone)).StatusCode);
         Assert.Equal(["disable", "delete"], factory.KeycloakAdmin.AskedAbout(home.Owner));
+    }
+
+    [Fact]
+    public async Task Someone_being_handed_a_group_is_not_deleted()
+    {
+        var home = await factory.NewHousehold();
+        var (_, admin) = await factory.NewAdmin();
+        var (jo, _, _, _) = await Invited(home);
+        await Pressed(admin, jo, "deactivate");
+        var before = await factory.Read<string>("select people::text from people where id = $1", jo);
+        // The hand-over looked before they were deactivated, and is saved only after the deletion has looked.
+        var refused = factory.AskDuring($"""
+            select from groups where id = '{home.Group}' for no key update;
+            update members set role = 'edit' where group_id = '{home.Group}' and role = 'owner';
+            update members set role = 'owner' where group_id = '{home.Group}' and person_id = '{jo}';
+            """, () => Delete(admin, jo));
+        await Refused(HttpStatusCode.Conflict, "They own a group. Hand it to someone else first.", refused);
+        Assert.Equal([jo], await factory.Read<Guid>("select person_id from members where group_id = $1 and role = 'owner'", home.Group));
+        Assert.Equal(before, await factory.Read<string>("select people::text from people where id = $1", jo));
+        Assert.DoesNotContain("delete", factory.KeycloakAdmin.AskedAbout(jo));
     }
 
     [Fact]

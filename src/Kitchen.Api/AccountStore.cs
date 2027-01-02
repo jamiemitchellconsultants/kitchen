@@ -236,31 +236,45 @@ public sealed class AccountStore(NpgsqlDataSource db, InvitationStore invitation
         var result = Deletion.NotFound;
         await TakeTurn(person, async connection =>
         {
-            // None of this can change before the turn ends. Only reactivating lets someone in again, and that takes this
-            // turn too. Nobody deactivated can be handed a group.
+            // Once they are deactivated, they stay so until the turn ends, because reactivating takes this turn too.
             var found = await Read(new("""
-                select deactivated_at is not null, exists (select from members where person_id = $1 and role = 'owner') from people
+                select deactivated_at is not null from people
                 where id = $1 and deleted_at is null and exists (select from people where id = $2 and deactivated_at is null)
-                """, connection), row => (Deactivated: row.GetBoolean(0), Owns: row.GetBoolean(1)), person, by);
+                """, connection), row => row.GetBoolean(0), person, by);
             if (found.Count == 0) return;
-            result = !found[0].Deactivated ? Deletion.StillActive : found[0].Owns ? Deletion.OwnsAGroup
+            result = !found[0] ? Deletion.StillActive : await OwnsAGroup(person) ? Deletion.OwnsAGroup
                 : await deleteLogin() ? Deletion.Done : Deletion.LoginRemains;
             if (result != Deletion.Done) return;
 
             // The groups go first, as in every change to them and when one is deleted. So none of those can wait for this
             // while this waits for it.
-            await Execute(new("""
-                select from groups where id in (select group_id from members where person_id = $1) order by id for no key update
-                """, connection), person);
+            await LockGroupsOf(connection, person);
             await invitations.CancelAll(connection, person, null);
+            await InvitationStore.ForgetPerson(connection, person);
             await Execute(new("delete from members where person_id = $1", connection), person);
-            // The label says who a link was for, which is them if they used it.
-            await Execute(new("update invitations set label = '' where accepted_by = $1", connection), person);
-            await Execute(new("update people set name = '', email = '', keycloak_pending = false, deleted_at = $2 where id = $1", connection),
-                person, Now);
+            await Execute(new("""
+                update people set name = '', email = '', keycloak_pending = false, last_seen_at = $2, deleted_at = $2 where id = $1
+                """, connection), person, Now);
         });
         return result;
     }
+
+    /// <summary>
+    /// Whether someone deactivated owns a group once every hand-over under way is saved. One may have looked while they were
+    /// still active. It holds its group until it is saved, so this waits for that, and any that starts later is refused.
+    /// The groups are let go again before Keycloak is asked, so that nobody waits for that.
+    /// </summary>
+    private async Task<bool> OwnsAGroup(Guid person)
+    {
+        await using var connection = await db.OpenConnectionAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+        await LockGroupsOf(connection, person);
+        return (await Read(new("select from members where person_id = $1 and role = 'owner'", connection), _ => true, person)).Count > 0;
+    }
+
+    private static Task LockGroupsOf(NpgsqlConnection connection, Guid person) => Execute(new("""
+        select from groups where id in (select group_id from members where person_id = $1) order by id for no key update
+        """, connection), person);
 
     /// <summary>
     /// Calls to Keycloak about one person take turns, and each looks again at what is saved by then. It isn't the person's
