@@ -61,7 +61,9 @@ public static class Agents
         var scope = context.Principal!.FindFirstValue("scope")?.Split(' ').Where(AgentScopes.Named.ContainsKey)
             .MaxBy(name => AgentScopes.Named[name]);
         var issued = ((JsonWebToken)context.SecurityToken).IssuedAt;
-        if (scope is null) context.Fail("The token is not for using Kitchen.");
+        // An ID token can have the same audience, and is for telling a program who signed in.
+        if (context.Principal!.FindFirstValue("typ") != "Bearer") context.Fail("The token is not an access token.");
+        else if (scope is null) context.Fail("The token is not for using Kitchen.");
         else if (!Guid.TryParse(context.Principal!.FindFirstValue(Claims.Sub), out var person)) context.Fail("The token doesn't say who it is for.");
         else if (issued == DateTime.MinValue) context.Fail("The token doesn't say when it was made.");
         else

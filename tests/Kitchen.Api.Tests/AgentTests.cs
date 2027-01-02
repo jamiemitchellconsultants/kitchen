@@ -358,6 +358,8 @@ public class AgentTests(KitchenFactory factory) : IClassFixture<KitchenFactory>
                 token.Remove("scope");
                 (token["typ"], token["aud"]) = ("ID", new JsonArray("kitchen-agent", KeycloakStandIn.AgentAudience));
             }),
+            "an ID token made for Kitchen with a scope" => With("typ", "ID"),
+            "no type" => Without("typ"),
             "another client's" => factory.Keycloak.AccessToken(person, "openid profile email", token => (token["azp"], token["aud"]) = ("made-up-client", "account")),
             "another audience" => With("aud", "https://kitchen.example.test"),
             "no audience" => Without("aud"),
@@ -400,6 +402,8 @@ public class AgentTests(KitchenFactory factory) : IClassFixture<KitchenFactory>
     [Theory]
     [InlineData("an ID token")]
     [InlineData("an ID token made for Kitchen")]
+    [InlineData("an ID token made for Kitchen with a scope")]
+    [InlineData("no type")]
     [InlineData("another client's")]
     [InlineData("another audience")]
     [InlineData("no audience")]
