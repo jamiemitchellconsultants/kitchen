@@ -1,15 +1,16 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { accountApi, SignedOutError, type Me } from './api'
+import { accountApi, SignedOutError, watchSignedOut, type Me } from './api'
 import { catalogue, makePlacement } from './catalogue'
 import { figuresFor, findProblems, priceOf } from './checks'
 import { FinishesEditor, NameField, UnitEditor } from './Inspector'
 import { readKitchenFile } from './kitchenFile'
 import { isInset, type DesignOption, type KitchenFile, type Placement, type Product, type StoredRoom } from './model'
-import { noteAddress, pageInAddress } from './pages'
+import { noteAddress, pageInAddress, type Page } from './pages'
 import { PlanView } from './PlanView'
 import { ProductPanel } from './ProductPanel'
 import { money, placeProduct, replaceWith } from './products'
-import { GroupProvider, groupToShow, useGroup } from './session'
+import { Saving, savingWords } from './saving'
+import { GroupProvider, groupToShow, SessionContext, useGroup, useLoad, useSavingStatus, useSession, type Group, type OnError } from './session'
 import { useOptions } from './useOptions'
 import { CameraLink, View3D, type View3DHandle, type Viewpoint } from './View3D'
 
@@ -25,29 +26,127 @@ const usePage = () => pageInAddress(useSyncExternalStore(watchAddress, () => win
 
 const metres = (mm: number) => `${(mm / 1000).toFixed(1)} m`
 
+/** What can't be saved for now, and is tried again. It goes away once everything is saved. */
+const NOT_SAVED = 'not saved'
+
 /** Decides what to show: signing in, an invitation, or a page of one of their groups. */
 export function App() {
   // null is signed out, and undefined is not known yet.
   const [me, setMe] = useState<Me | null>()
+  /** The session ended while they were here. What they were doing stays on the page. */
+  const [ended, setEnded] = useState(false)
+  const [checks, setChecks] = useState(0)
+  const [leaving, setLeaving] = useState(false)
   const [groupId, setGroupId] = useState<string | null>(() => localStorage.getItem('group'))
-  // Kept here, so that it still shows if the last change to one group fails once another is open.
-  const [error, setError] = useState<string | null>(null)
+  const [messages, setMessages] = useState<{ about: string; text: string }[]>([])
+  const [saving] = useState(() => new Saving(accountApi.me))
+
+  const clear = useCallback((about: string) => setMessages(all => (all.some(m => m.about === about) ? all.filter(m => m.about !== about) : all)), [])
+  const onError: OnError = useCallback((why, about) => {
+    // Said once for the whole page, with a way to sign in.
+    if (why instanceof SignedOutError) return
+    const text = why instanceof Error ? why.message : why
+    setMessages(all => [...all.filter(m => m.about !== (about ?? text)), { about: about ?? text, text }])
+  }, [])
+
+  const check = useCallback(() => { saving.check().catch(onError) }, [saving, onError])
 
   useEffect(() => {
-    accountApi.me().then(setMe, (e: Error) => (e instanceof SignedOutError ? setMe(null) : setError(e.message)))
-  }, [])
+    const stopWatching = [
+      watchSignedOut(() => {
+        saving.doubt()
+        setMe(now => now ?? null)
+        setEnded(true)
+      }),
+      saving.watch(event => {
+        if (event.kind === 'status' && !saving.status.failing) clear(NOT_SAVED)
+        if (event.kind === 'failed' && !(event.why instanceof SignedOutError)) onError(`Your last change isn't saved. ${event.why.message}`, NOT_SAVED)
+        if (event.kind === 'refused') {
+          onError(`Your last change to "${event.name}" can't be saved. ${event.why.message}`)
+          // What they can do in the group may have changed.
+          check()
+        }
+        if (event.kind === 'me') {
+          setMe(event.me)
+          setEnded(false)
+          setChecks(n => n + 1)
+          if (event.lost) onError(`You're signed in as ${event.me.name} now. The last change made with the other account wasn't saved.`)
+        }
+      }),
+    ]
+    check()
+    return () => { for (const stop of stopWatching) stop() }
+  }, [saving, check, clear, onError])
+
+  useEffect(() => {
+    const away = () => saving.away(), back = () => void saving.back(), leave = () => saving.leave()
+    const shownOrHidden = () => (document.visibilityState === 'hidden' ? away() : back())
+    const closing = (e: BeforeUnloadEvent) => {
+      if (!saving.wouldLose()) return
+      // The browser asks them to stay. This may be done before they answer.
+      void saving.sendAll()
+      e.preventDefault()
+    }
+    document.addEventListener('visibilitychange', shownOrHidden)
+    window.addEventListener('blur', away)
+    window.addEventListener('focus', back)
+    window.addEventListener('pagehide', leave)
+    window.addEventListener('beforeunload', closing)
+    return () => {
+      document.removeEventListener('visibilitychange', shownOrHidden)
+      window.removeEventListener('blur', away)
+      window.removeEventListener('focus', back)
+      window.removeEventListener('pagehide', leave)
+      window.removeEventListener('beforeunload', closing)
+    }
+  }, [saving])
 
   const openGroup = (id: string) => {
     localStorage.setItem('group', id)
     setGroupId(id)
   }
 
+  const signOut = useCallback(async () => {
+    // Nothing can be changed from here on, or it would be lost.
+    setLeaving(true)
+    try {
+      if (!(await saving.sendAll())) {
+        const { waiting } = saving.status
+        const what = waiting > 1 ? `${waiting} options have changes that aren't saved` : "Your last change isn't saved"
+        if (!window.confirm(`${what}. Sign out anyway, and lose ${waiting > 1 ? 'them' : 'it'}?`)) return
+      }
+      const { url } = await accountApi.signOut()
+      saving.forget()
+      setMe(null)
+      window.location.assign(url)
+    } catch (e) {
+      onError(e as Error)
+    } finally {
+      setLeaving(false)
+    }
+  }, [saving, onError])
+
+  const session = useMemo(() => me && { me, saving, checks, signOut: () => void signOut() }, [me, saving, checks, signOut])
+
   return (
-    <div className="app">
-      {error && <div className="error" role="alert">{error}<button onClick={() => setError(null)}>Dismiss</button></div>}
+    <div className="app" inert={leaving}>
+      {me && ended && (
+        <div className="error" role="alert">
+          You've been signed out. Sign in again, then carry on here. Your last change is still on this page.
+          <a className="button" href="/sign-in" target="_blank">Sign in</a>
+        </div>
+      )}
+      {messages.map(({ about, text }) => (
+        <div key={about} className="error" role="alert">{text}<button onClick={() => clear(about)}>Dismiss</button></div>
+      ))}
       {window.location.pathname === '/invite' ? <StandIn>You have been invited to plan a kitchen.</StandIn>
         : me === null ? <StandIn><a className="button" href="/sign-in">Sign in</a></StandIn>
-        : me && <SignedIn me={me} groupId={groupId} onGroup={openGroup} onError={setError} />}
+        : me === undefined ? messages.length > 0 && <main className="empty"><button onClick={check}>Try again</button></main>
+        : session && (
+          <SessionContext value={session}>
+            <SignedIn key={session.me.id} groupId={groupId} onGroup={openGroup} onError={onError} onSuccess={clear} />
+          </SessionContext>
+        )}
     </div>
   )
 }
@@ -55,43 +154,95 @@ export function App() {
 /** Holds the place of a screen that isn't made yet. */
 const StandIn = ({ children }: { children: ReactNode }) => <main className="empty"><h1>Kitchen planner</h1><p>{children}</p></main>
 
-function SignedIn({ me, groupId, onGroup, onError }: {
-  me: Me; groupId: string | null; onGroup: (id: string) => void; onError: (e: string | null) => void
+function SignedIn({ groupId, onGroup, onError, onSuccess }: {
+  groupId: string | null; onGroup: (id: string) => void; onError: OnError; onSuccess: (about: string) => void
 }) {
-  const { page } = usePage()
+  const { me } = useSession()
+  const page = usePage()
   const group = groupToShow(me.groups, groupId)
-  if (page === 'admin' && me.admin) return <StandIn>Admin</StandIn>
   if (!group) return <StandIn>You need an invitation.</StandIn>
   return (
     <GroupProvider group={group}>
-      {page === 'people' ? <StandIn>People in {group.name}</StandIn> : (
-        // Starts again for each group, so that one group's rooms are never asked for in another.
-        <Kitchens key={group.id} onError={onError}>
-          {me.groups.length > 1 && (
-            <select aria-label="Group" value={group.id} onChange={e => onGroup(e.target.value)}>
-              {me.groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
-            </select>
-          )}
-        </Kitchens>
-      )}
+      {/* Starts again for each group, so that one group's rooms are never asked for in another. */}
+      <Kitchens key={group.id} page={page} onError={onError} onSuccess={onSuccess} instead={
+        page.page === 'notes' ? <Suspense fallback={<main className="empty" />}><NotesView chosen={page.note} onError={onError} /></Suspense>
+          : page.page === 'people' ? <StandIn>People in {group.name}</StandIn>
+          : page.page === 'admin' && me.admin ? <StandIn>Admin</StandIn>
+          : null
+      }>
+        {me.groups.length > 1 && (
+          <select aria-label="Group" value={group.id} onChange={e => onGroup(e.target.value)}>
+            {me.groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
+          </select>
+        )}
+      </Kitchens>
     </GroupProvider>
   )
 }
 
-/** A group's rooms. `children` goes in the header, before the choice of room. */
-function Kitchens({ onError, children }: { onError: (e: string | null) => void; children: ReactNode }) {
-  const { id: groupId, api, canEdit } = useGroup()
+/** `children` is what belongs to the plan: the choice of room, and so on. */
+function Header({ page, group, children }: { page: Page['page']; group: Group | null; children?: ReactNode }) {
+  const { me, signOut } = useSession()
+  const status = useSavingStatus()
+  const links = [['notes', 'Notes', noteAddress()]].filter(() => group)
+  return (
+    <header>
+      <h1>Kitchen planner</h1>
+      {children}
+      {group && page !== 'planner' && <a className="button" href="#">Back to the plan</a>}
+      {links.map(([to, name, address]) => <a key={to} className="button" href={address} aria-current={page === to ? 'page' : undefined}>{name}</a>)}
+      <span className="status" role="status">{(group || status.waiting > 0) && savingWords(group?.canEdit ?? true, status)}</span>
+      <Account name={me.name || me.email} email={me.email} onSignOut={signOut} />
+    </header>
+  )
+}
+
+function Account({ name, email, onSignOut }: { name: string; email: string; onSignOut: () => void }) {
+  const menu = useRef<HTMLDetailsElement>(null)
+  useEffect(() => {
+    const close = (e: Event) => {
+      if (!menu.current?.open) return
+      if (e instanceof KeyboardEvent ? e.key !== 'Escape' : menu.current.contains(e.target as Node)) return
+      if (menu.current.contains(document.activeElement)) menu.current.querySelector('summary')!.focus()
+      menu.current.open = false
+    }
+    document.addEventListener('pointerdown', close)
+    document.addEventListener('keydown', close)
+    return () => {
+      document.removeEventListener('pointerdown', close)
+      document.removeEventListener('keydown', close)
+    }
+  }, [])
+  return (
+    <details className="account" ref={menu}>
+      <summary className="button">{name}</summary>
+      <div>
+        {name !== email && <p className="quiet">{email}</p>}
+        <button onClick={onSignOut}>Sign out</button>
+      </div>
+    </details>
+  )
+}
+
+/**
+ * A group's rooms. `instead` is another page of the group, shown in place of the plan. `children` goes in the header,
+ * before the choice of room.
+ */
+function Kitchens({ page, instead, onError, onSuccess, children }: {
+  page: Page; instead: ReactNode; onError: OnError; onSuccess: (about: string) => void; children: ReactNode
+}) {
+  const group = useGroup()
+  const { api, canEdit } = group
+  const lastRoom = `room ${group.id}`
   const [rooms, setRooms] = useState<StoredRoom[] | null>(null)
-  const [roomId, setRoomId] = useState<string | null>(() => localStorage.getItem('room'))
+  const [roomId, setRoomId] = useState<string | null>(() => localStorage.getItem(lastRoom))
   const room = rooms?.find(r => r.id === roomId) ?? null
 
-  useEffect(() => {
-    api.rooms().then(found => {
-      setRooms(found)
-      setRoomId(id => (found.some(r => r.id === id) ? id : found[0]?.id ?? null))
-    }, e => onError(e.message))
-  }, [api, onError])
-  useEffect(() => { if (roomId) localStorage.setItem('room', roomId) }, [roomId])
+  useLoad(api.rooms, found => {
+    setRooms(found)
+    setRoomId(id => (found.some(r => r.id === id) ? id : found[0]?.id ?? null))
+  }, onError, [api])
+  useEffect(() => { if (roomId) localStorage.setItem(lastRoom, roomId) }, [lastRoom, roomId])
 
   const importFile = async (file: File) => {
     try {
@@ -105,9 +256,9 @@ function Kitchens({ onError, children }: { onError: (e: string | null) => void; 
       }
       setRooms(r => [saved, ...(r ?? [])])
       setRoomId(saved.id)
-      onError(null)
+      onSuccess('import')
     } catch (e) {
-      onError(`${file.name} couldn't be imported. ${(e as Error).message}`)
+      onError(`${file.name} couldn't be imported. ${(e as Error).message}`, 'import')
     }
   }
   const importButton = canEdit && (
@@ -123,7 +274,7 @@ function Kitchens({ onError, children }: { onError: (e: string | null) => void; 
 
   if (room) {
     return (
-      <Planner key={groupId + room.id} stored={room} onError={onError}>
+      <Planner key={group.id + room.id} stored={room} page={page} instead={instead} onError={onError}>
         {children}
         <select aria-label="Room" value={room.id} onChange={e => setRoomId(e.target.value)}>
           {rooms!.map(r => <option key={r.id} value={r.id}>{r.room.name}</option>)}
@@ -134,30 +285,31 @@ function Kitchens({ onError, children }: { onError: (e: string | null) => void; 
   }
   return (
     <>
-      {children && <header><h1>Kitchen planner</h1>{children}</header>}
-      {rooms && (
+      <Header page={page.page} group={group}>{children}{instead && importButton}</Header>
+      {instead ?? (rooms && (
         <main className="empty">
           <h1>No rooms yet</h1>
           {canEdit && <p>Import a kitchen file, or a room file shared from your phone.</p>}
           {importButton}
         </main>
-      )}
+      ))}
     </>
   )
 }
 
-function Planner({ stored, onError, children }: { stored: StoredRoom; onError: (e: string) => void; children: ReactNode }) {
+function Planner({ stored, page, instead, onError, children }: {
+  stored: StoredRoom; page: Page; instead: ReactNode; onError: OnError; children: ReactNode
+}) {
   const { room } = stored
-  const { api, canEdit } = useGroup()
-  const { options, unsaved, change, undo, add, copy, setLocked, remove } = useOptions(stored.id, onError)
+  const group = useGroup()
+  const { api, canEdit } = group
+  const { options, change, undo, add, copy, setLocked, remove } = useOptions(stored.id, onError)
   const [chosen, setChosen] = useState<string | null>(null)
   const [other, setOther] = useState<string | null>(null)
   const [selected, setSelected] = useState<number | null>(null)
   const [hideWallUnits, setHideWallUnits] = useState(false)
   const [link] = useState(() => new CameraLink())
   const view = useRef<View3DHandle>(null)
-  const page = usePage()
-  const reading = page.page === 'notes'
   const lastEdit = useRef('')
 
   const current = options?.find(o => o.id === chosen) ?? options?.[0] ?? null
@@ -176,7 +328,7 @@ function Planner({ stored, onError, children }: { stored: StoredRoom; onError: (
   }, [change, current])
 
   const setPlacements = (how: (p: Placement[]) => Placement[], key = '') => edit(o => ({ ...o, placements: how(o.placements) }), key)
-  const attempt = (work: Promise<unknown>) => void work.catch((e: Error) => onError(e.message))
+  const attempt = (work: Promise<unknown>) => void work.catch(onError)
   const choose = (id: string) => { setChosen(id); setSelected(null); lastEdit.current = '' }
 
   const deleteUnit = () => {
@@ -212,7 +364,7 @@ function Planner({ stored, onError, children }: { stored: StoredRoom; onError: (
 
   useEffect(() => {
     const keys = (e: KeyboardEvent) => {
-      if (reading) return
+      if (instead) return
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) return
       if ((e.metaKey || e.ctrlKey) && e.key === 'z' && current) { e.preventDefault(); undo(current.id); setSelected(null); lastEdit.current = '' }
       if (e.key === 'Delete' || e.key === 'Backspace') deleteUnit()
@@ -226,14 +378,11 @@ function Planner({ stored, onError, children }: { stored: StoredRoom; onError: (
 
   return (
     <>
-      <header>
-        <h1>Kitchen planner</h1>
+      <Header page={page.page} group={group}>
         {children}
         <button onClick={exportFile} disabled={!options}>Export</button>
-        <a className="button" href={reading ? '#' : noteAddress()}>{reading ? 'Back to the plan' : 'Notes'}</a>
-        <span className="status" role="status">{!canEdit ? 'View only' : unsaved ? 'Saving…' : 'Saved'}</span>
-      </header>
-      {reading ? <Suspense fallback={<main className="empty" />}><NotesView chosen={page.note} onError={onError} /></Suspense> : <>
+      </Header>
+      {instead ?? <>
       <nav aria-label="Options">
         {options?.map(o => (
           <button key={o.id} className="tab" aria-current={o.id === current?.id} onClick={() => choose(o.id)}>

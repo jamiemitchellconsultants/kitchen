@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import options from '../../samples/options.json'
 import room from '../../samples/room.json'
-import { accountApi, kitchenApi, SignedOutError, type Membership } from './api'
+import { accountApi, kitchenApi, SignedOutError, watchSignedOut, type Membership } from './api'
 import { readKitchenFile } from './kitchenFile'
 import type { DesignOption } from './model'
-import { addressOf } from './notes'
+import { addressOf, type Note } from './notes'
 import { pageInAddress } from './pages'
 import { canEdit, groupToShow } from './session'
 
@@ -44,6 +44,27 @@ describe('asking the server', () => {
     server.mockImplementation(async () => answer(401, { title: 'Unauthorized' }))
     await expect(accountApi.me()).rejects.toThrow(SignedOutError)
     await expect(kitchenApi('g1').rooms()).rejects.toThrow(SignedOutError)
+  })
+
+  it('tells the page each time it is signed out, from reading a note too', async () => {
+    const note: Note = { name: 'plan.md', title: 'Plan', section: 'notes', updatedAt: '', outOfDate: false, size: 1 }
+    server.mockImplementation(async () => new Response('# Plan'))
+    expect(await kitchenApi('g1').readNote(note)).toBe('# Plan')
+    const listener = vi.fn()
+    const stop = watchSignedOut(listener)
+    server.mockImplementation(async () => answer(401))
+    await expect(kitchenApi('g1').readNote(note)).rejects.toThrow(SignedOutError)
+    expect(listener).toHaveBeenCalledTimes(1)
+    stop()
+    await expect(accountApi.me()).rejects.toThrow(SignedOutError)
+    expect(listener).toHaveBeenCalledTimes(1)
+  })
+
+  it('says so in words when there is no connection, or something has gone', async () => {
+    server.mockImplementation(async () => answer(404, { title: 'Not Found' }))
+    await expect(kitchenApi('g1').rooms()).rejects.toMatchObject({ status: 404, message: "It isn't there any more, or you can no longer open it." })
+    server.mockImplementation(async () => { throw new TypeError('Failed to fetch') })
+    await expect(kitchenApi('g1').rooms()).rejects.toThrow("The server couldn't be reached.")
   })
 
   it('passes on why the server refused', async () => {

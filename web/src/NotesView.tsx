@@ -1,17 +1,17 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { addressOf, bySection, linkTo, type Note } from './notes'
 import { noteAddress } from './pages'
-import { useGroup } from './session'
+import { useGroup, useLoad, type OnError } from './session'
 
 const day = (date: string) => new Date(date).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })
 
 /** An index of the notes, drawings and photos kept with the kitchen, and the one chosen from it. */
-export default function NotesView({ chosen, onError }: { chosen: string | null; onError: (e: string) => void }) {
+export default function NotesView({ chosen, onError }: { chosen: string | null; onError: OnError }) {
   const { api } = useGroup()
   const [notes, setNotes] = useState<Note[] | null>(null)
-  useEffect(() => { api.notes().then(setNotes, e => onError(e.message)) }, [api, onError])
+  useLoad(api.notes, setNotes, onError, [api])
 
   if (!notes) return <main className="empty" />
   if (!notes.length) return <main className="empty"><p>There are no notes yet.</p></main>
@@ -42,19 +42,21 @@ export default function NotesView({ chosen, onError }: { chosen: string | null; 
   )
 }
 
-function Viewer({ note, notes, onError }: { note: Note; notes: Note[]; onError: (e: string) => void }) {
-  const address = addressOf(useGroup().id, note), end = note.name.split('.').at(-1)
+function Viewer({ note, notes, onError }: { note: Note; notes: Note[]; onError: OnError }) {
+  const { id: groupId, canEdit } = useGroup()
+  const address = addressOf(groupId, note), end = note.name.split('.').at(-1)
   return (
     <article>
       <p className="about">
         {note.title}, updated {day(note.updatedAt)}. <a href={address} target="_blank" rel="noreferrer">Open the file</a>
       </p>
       {note.outOfDate && <p className="warning">This is out of date. It shows the kitchen before later corrections.</p>}
-      {end === 'md' ? <Page address={address} notes={notes} onError={onError} />
+      {end === 'md' ? <Page note={note} notes={notes} onError={onError} />
         : end === 'pdf' ? <iframe title={note.title} src={address} />
         : end === 'json' ? (
           <>
-            <p>This is a kitchen file, which can be brought back as a separate room. Download it, then choose <b>Import</b> in the planner.</p>
+            <p>This is a kitchen file{canEdit
+              ? <>, which can be brought back as a separate room. Download it, then choose <b>Import</b> in the planner.</> : '.'}</p>
             <a className="button" href={address} download={note.name.replace(/json$/, 'kitchen.json')}>Download</a>
           </>
         ) : <a href={address} target="_blank" rel="noreferrer"><img src={address} alt={note.title} /></a>}
@@ -62,14 +64,10 @@ function Viewer({ note, notes, onError }: { note: Note; notes: Note[]; onError: 
   )
 }
 
-function Page({ address, notes, onError }: { address: string; notes: Note[]; onError: (e: string) => void }) {
+function Page({ note, notes, onError }: { note: Note; notes: Note[]; onError: OnError }) {
+  const { api } = useGroup()
   const [text, setText] = useState('')
-  useEffect(() => {
-    let current = true
-    fetch(address).then(r => { if (!r.ok) throw new Error("That note couldn't be read."); return r.text() })
-      .then(t => { if (current) setText(t) }, e => onError(e.message))
-    return () => { current = false }
-  }, [address, onError])
+  useLoad(() => api.readNote(note), setText, onError, [api, note.name])
   return (
     <div className="page">
       <Markdown remarkPlugins={[remarkGfm]} components={{

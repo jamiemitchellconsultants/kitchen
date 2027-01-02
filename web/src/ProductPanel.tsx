@@ -1,8 +1,8 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 import { catalogue } from './catalogue'
 import type { Product, ProductDetails, StoredProduct } from './model'
 import { guessItem, itemFor, missing, money, shopOf } from './products'
-import { useGroup } from './session'
+import { useGroup, useLoad, type OnError } from './session'
 
 type Draft = { id?: string; note: string; found: ProductDetails; type: string }
 
@@ -13,7 +13,7 @@ export function ProductPanel({ canReplace, locked, onAdd, onReplace, onError }: 
   locked: boolean
   onAdd: (product: Product) => void
   onReplace: (product: Product) => void
-  onError: (message: string) => void
+  onError: OnError
 }) {
   const { api, canEdit } = useGroup()
   const [products, setProducts] = useState<StoredProduct[]>([])
@@ -21,7 +21,7 @@ export function ProductPanel({ canReplace, locked, onAdd, onReplace, onError }: 
   const [reading, setReading] = useState(false)
   const [draft, setDraft] = useState<Draft | null>(null)
 
-  useEffect(() => { api.products().then(setProducts, (e: Error) => onError(e.message)) }, [api, onError])
+  useLoad(api.products, setProducts, onError, [api])
 
   const read = async (e: FormEvent) => {
     e.preventDefault()
@@ -48,7 +48,7 @@ export function ProductPanel({ canReplace, locked, onAdd, onReplace, onError }: 
       setDraft(null)
       setLink('')
     } catch (e) {
-      onError((e as Error).message)
+      onError(e as Error)
     }
   }
 
@@ -58,7 +58,7 @@ export function ProductPanel({ canReplace, locked, onAdd, onReplace, onError }: 
       await api.deleteProduct(id)
       setProducts(ps => ps.filter(p => p.id !== id))
     } catch (e) {
-      onError((e as Error).message)
+      onError(e as Error)
     }
   }
 
