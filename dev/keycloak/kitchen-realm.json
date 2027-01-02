@@ -233,6 +233,7 @@
       "firstName": "Sam",
       "lastName": "Example",
       "enabled": true,
+      "createdTimestamp": 1767225600000,
       "emailVerified": false,
       "credentials": [{"type": "password", "value": "example-kitchen", "temporary": false}],
       "realmRoles": ["default-roles-kitchen", "kitchen-admin"]
@@ -244,6 +245,7 @@
       "firstName": "Alex",
       "lastName": "Example",
       "enabled": true,
+      "createdTimestamp": 1767225600000,
       "emailVerified": false,
       "credentials": [{"type": "password", "value": "example-kitchen", "temporary": false}],
       "realmRoles": ["default-roles-kitchen"]
@@ -255,6 +257,7 @@
       "firstName": "Viv",
       "lastName": "Example",
       "enabled": true,
+      "createdTimestamp": 1767225600000,
       "emailVerified": false,
       "credentials": [{"type": "password", "value": "example-kitchen", "temporary": false}],
       "realmRoles": ["default-roles-kitchen"]

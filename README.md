@@ -1,23 +1,26 @@
 # Kitchen
 
-Scan a kitchen, then generate and compare design options for it.
+Scan a kitchen, then generate and compare design options for it. Several households can use it, each in a private group.
 
 | Step | What it adds | Status |
 | --- | --- | --- |
 | 1. Foundations | Room format, API and database in Docker | Built |
-| 2. Scanner | iPhone app that scans the room and sends it to the API | Built, and used on a real room |
+| 2. Scanner | iPhone app that scans the room and shares it as a file to import | Built, and used on a real room. It can't sign in yet, so it can't send the scan itself |
 | 3. Planner | Browser app to lay out units and see each option in 3D | Built |
 | 4. Product finder | Real products, with sizes and prices, in place of generic units | Built |
+| 5. Sign-in | Accounts, private groups and invitations | Built |
 
 ## Run it
 
-You need Docker Desktop. The sample loader also needs `jq`.
+You need Docker Desktop. The sample loader also needs `jq`. If you ran Kitchen before it had sign-in, start with
+[Coming from a version without sign-in](#coming-from-a-version-without-sign-in) instead.
 
 ```bash
-echo "POSTGRES_PASSWORD=$(openssl rand -hex 16)" > .env          # first time only
-echo "KITCHEN_CLIENT_SECRET=$(openssl rand -hex 16)" >> .env     # first time only
+# Each of these two adds a password only if .env has none yet.
+grep -qs '^POSTGRES_PASSWORD=.' .env || echo "POSTGRES_PASSWORD=$(openssl rand -hex 16)" >> .env
+grep -qs '^KITCHEN_CLIENT_SECRET=.' .env || echo "KITCHEN_CLIENT_SECRET=$(openssl rand -hex 16)" >> .env
 docker compose up --build --detach
-./scripts/load-sample.sh                                         # two made-up kitchens, each with two design options
+./scripts/load-sample.sh      # two made-up kitchens, each with two design options
 ```
 
 Open <http://localhost:8080> and sign in. These people are made up, and each has the password `example-kitchen`:
@@ -35,9 +38,36 @@ and without the client `kitchen-sample`.
 Your data stays in Docker volumes. `docker compose down` keeps it; `docker compose down --volumes` deletes it, accounts
 included. [dev/keycloak/kitchen-realm.json](dev/keycloak/kitchen-realm.json) is read only when there are no accounts yet.
 
-If you ran Kitchen before it had sign-in, your rooms are untouched in the old volume: to bring them over, start the old
-version (commit `18dab04`), choose **Export** for each room, stop it, then start this one and **Import** the files. Your
-product list and notes are not in those files.
+### Coming from a version without sign-in
+
+This version starts empty, beside the old one. Your rooms stay in the old one's volume, and its password stays in `.env`, so
+keep that file. Do all of this in the folder that you ran the old version from, because that is how Docker finds its data.
+
+**1. Stop the old version,** even if you don't want anything from it. It restarts by itself and would hold port 8080.
+
+```bash
+git checkout 18dab04      # the last version without sign-in
+docker compose stop       # never "down --volumes", which deletes your rooms
+```
+
+**2. To bring your rooms over,** start it again, open <http://localhost:8080>, and choose **Export** for each room. The files
+hold the rooms and their design options, but not your products or notes. Then stop it.
+
+```bash
+docker compose up --build --detach
+docker compose stop       # once you have the files
+```
+
+**3. Come back to this version.** The second line adds what is new to `.env` and changes nothing else in it.
+
+```bash
+git checkout main
+grep -qs '^KITCHEN_CLIENT_SECRET=.' .env || echo "KITCHEN_CLIENT_SECRET=$(openssl rand -hex 16)" >> .env
+docker compose up --build --detach
+./scripts/load-sample.sh
+```
+
+Sign in as `sam@example.test`, with the password `example-kitchen`, and choose **Import** for each file.
 
 ## People and groups
 
