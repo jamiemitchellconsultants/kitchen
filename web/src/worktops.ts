@@ -2,7 +2,7 @@ import { footprint, overlapDepth } from './geometry'
 import { hasWorktop, modelOf, WORKTOP_THICKNESS, type Placement } from './model'
 
 /** How far apart two worktops can be in height and still be the same one. */
-const LEVEL = 60
+export const LEVEL = 60
 
 /** Whether to draw a worktop on a unit. A worktop placed over the unit takes its place. */
 export function needsWorktop(p: Placement, others: Placement[]): boolean {

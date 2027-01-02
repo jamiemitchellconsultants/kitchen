@@ -562,7 +562,7 @@ function Planner({ stored, page, instead, onError, children }: {
             <section>
               <h2>{problems.length ? `${problems.length} to check` : 'Everything fits'}</h2>
               <ul className="problems">
-                {problems.map((p, i) => <li key={i}><button onClick={() => setSelected(p.placements.at(-1)!)}>{p.message}</button></li>)}
+                {problems.map((p, i) => <li key={i}><button onClick={() => setSelected(p.placements.at(-1) ?? null)}>{p.message}</button></li>)}
               </ul>
             </section>
             <section>

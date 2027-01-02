@@ -79,7 +79,7 @@ Open <http://localhost:8080>. Choose a room, then an option.
 - **Copy option** gives you a variation to change. **Compare with** shows two options side by side, with
   the same camera and their storage and worktop figures.
 - **Lock** protects an option, such as your kitchen as it is now. You can still look at it, compare it and copy it.
-- The list on the right says when something overlaps, doesn't fit, or blocks a door or window.
+- The list on the right says when something overlaps, doesn't fit, blocks a door or window, or stands just clear of its wall.
 - **Export** saves a room and all its options as a `.kitchen.json` file, and **Import** loads one. Git
   ignores these files, because they hold real measurements.
 

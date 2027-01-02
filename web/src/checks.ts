@@ -1,13 +1,17 @@
-import { clearZone, footprint, outsideBy, overlapDepth, shadow, wallsOf } from './geometry'
+import { clearZone, footprint, outsideBy, overlapDepth, shadow, wallsOf, type Point, type Wall } from './geometry'
 import { areaOf, aroundCircles, circlesIn, roundedFront } from './cutout'
 import { hasWorktop, isHood, isInset, modelOf, type Placement, type Room } from './model'
+import { LEVEL } from './worktops'
 
 export type Problem = { message: string; placements: number[] }
 
 /** Scans and tapes are only so good, and real units are scribed to fit, so ignore anything smaller. */
 const TOLERANCE = 15
 
-/** Everything in an option that wouldn't work in the room, in plain English. */
+/** Further off than this, a unit is meant to stand free of the wall. */
+const FREE = 100
+
+/** Everything in an option that wouldn't work in the room, in plain English. What is only about the room has no placements. */
 export function findProblems(room: Room, placements: Placement[]): Problem[] {
   const problems: Problem[] = []
   const walls = wallsOf(room)
@@ -17,6 +21,9 @@ export function findProblems(room: Room, placements: Placement[]): Problem[] {
   placements.forEach((p, i) => {
     const out = outsideBy(room, shapes[i])
     if (out > TOLERANCE) problems.push({ message: `${p.label} goes ${Math.round(out)} mm into a wall.`, placements: [i] })
+    const off = backsOnto(p) ? gapBehind(walls, p, shapes[i]) : null
+    if (off && off.gap > TOLERANCE && off.gap < FREE && !worktopReaches(off.wall, p, shapes[i], placements))
+      problems.push({ message: `${p.label} stands ${off.gap} mm off wall ${off.wall.index}.`, placements: [i] })
     if (top(p) > room.ceilingHeight)
       problems.push({ message: `${p.label} is ${top(p) - room.ceilingHeight} mm too tall for the ceiling.`, placements: [i] })
     if (isInset(p) && !placements.some((q, j) => (hasWorktop(q) || q.kind === 'worktop') && overlapDepth(shapes[i], shapes[j]) > TOLERANCE))
@@ -44,7 +51,33 @@ export function findProblems(room: Room, placements: Placement[]): Problem[] {
       }
     }
   })
+  for (const s of room.services)
+    if (outsideBy(room, [s]) > TOLERANCE) problems.push({ message: `The ${s.kind} point is outside the room.`, placements: [] })
   return problems
+}
+
+/** Whether its place is against a wall, rather than in a worktop or wherever there is room. */
+const backsOnto = (p: Placement) =>
+  p.kind !== 'worktop' && !isInset(p) && !['panel', 'table', 'chair', 'duct'].includes(modelOf(p))
+
+/** The wall right behind a unit that is turned to it, and how far off it is. Any other wall there is further back. */
+function gapBehind(walls: Wall[], p: Placement, shape: Point[]): { wall: Wall; gap: number } | null {
+  return walls.flatMap(wall => {
+    const turn = Math.abs(((wall.angle - p.rotation + 540) % 360) - 180)
+    const { from, to, near } = shadow(wall, shape)
+    const beside = Math.min(to, wall.length) - Math.max(from, 0)
+    // A wall in front of the unit, as round the corner of an L, isn't behind it.
+    return turn <= 1 && beside > TOLERANCE && near > -p.depth ? [{ wall, gap: Math.round(near) }] : []
+  }).sort((a, b) => a.gap - b.gap)[0] ?? null
+}
+
+/** Whether a worktop on the unit goes back to the wall. Then the unit is set forward under it on purpose. */
+function worktopReaches(wall: Wall, p: Placement, shape: Point[], placements: Placement[]): boolean {
+  const unit = shadow(wall, shape)
+  const covered = placements.filter(q => q.kind === 'worktop' && Math.abs(q.elevation - p.elevation - p.height) <= LEVEL)
+    .map(q => shadow(wall, footprint(q))).filter(s => s.near <= TOLERANCE && s.far > unit.near)
+    .reduce((sum, s) => sum + Math.max(0, Math.min(s.to, unit.to) - Math.max(s.from, unit.from)), 0)
+  return covered > p.width / 2
 }
 
 function fitsInside(a: Placement, b: Placement): boolean {
