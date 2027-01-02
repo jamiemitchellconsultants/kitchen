@@ -7,7 +7,7 @@ import type { DesignOption } from './model'
 import { addressOf, type Note } from './notes'
 import { failedSignIn, isInvitePage, pageInAddress, tokenInAddress } from './pages'
 import { lastHere, megabytes, outcome, people, standing, untilDay } from './people'
-import { canEdit, groupToShow, inviteLink, inviteNext, inviteStep, mayStillWork, openInvitation } from './session'
+import { canEdit, groupToShow, inviteLink, inviteNext, inviteStep, mayStillWork, openInvitation, signedInScreen } from './session'
 
 const server = vi.fn<typeof fetch>()
 const asked = () => server.mock.calls.map(([address, how]) => `${how?.method} ${address}`)
@@ -304,6 +304,17 @@ describe('your groups', () => {
   it('lets everyone but viewers change things', () => {
     expect((['view', 'edit', 'owner'] as const).map(canEdit)).toEqual([false, true, true])
   })
+})
+
+describe('what someone signed in sees first', () => {
+  const groups: Membership[] = [{ id: 'g1', name: 'Smith family', role: 'owner' }]
+
+  it.each<[string, boolean, Membership[], ReturnType<typeof signedInScreen>]>([
+    ['an admin in no group', true, [], 'admin'],
+    ['someone in no group', false, [], 'noGroup'],
+    ['an admin with a group', true, groups, 'group'],
+    ['someone with a group', false, groups, 'group'],
+  ])('is right for %s', (_, admin, theirs, screen) => { expect(signedInScreen({ admin, groups: theirs })).toBe(screen) })
 })
 
 describe('importing', () => {

@@ -13,6 +13,10 @@ export const canEdit = (role: Role) => role !== 'view'
 export const groupToShow = (groups: Membership[], remembered: string | null): Membership | null =>
   groups.find(g => g.id === remembered) ?? groups[0] ?? null
 
+/** What someone signed in gets. With no group there is nothing to plan, so an admin goes straight to theirs. */
+export const signedInScreen = ({ admin, groups }: Pick<Me, 'admin' | 'groups'>): 'group' | 'admin' | 'noGroup' =>
+  groups.length ? 'group' : admin ? 'admin' : 'noGroup'
+
 /** What someone who opened an invitation can do next. */
 export function inviteStep(me: Me | null, look: Look): 'dead' | 'signIn' | 'nameGroup' | 'join' | 'member' {
   if (look.state !== 'open') return 'dead'
