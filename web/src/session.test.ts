@@ -6,7 +6,7 @@ import { readKitchenFile } from './kitchenFile'
 import type { DesignOption } from './model'
 import { addressOf, type Note } from './notes'
 import { failedSignIn, isInvitePage, pageInAddress, tokenInAddress } from './pages'
-import { lastHere, megabytes, outcome, people, standing, untilDay } from './people'
+import { beforeDeleting, lastHere, megabytes, outcome, people, standing, untilDay } from './people'
 import { canEdit, groupToShow, inviteLink, inviteNext, inviteStep, mayStillWork, openInvitation, signedInScreen } from './session'
 
 const server = vi.fn<typeof fetch>()
@@ -257,6 +257,13 @@ describe('people and admin', () => {
     await adminApi('jo').handOn('g1', 'sam')
     expect(asked()).toEqual(['PUT /api/groups/g1', 'DELETE /api/groups/g1', 'PUT /api/admin/groups/g1/owner'])
     expect(server.mock.calls[2][1]?.body).toBe('{"person":"sam"}')
+  })
+
+  it('deletes someone, and asks first', async () => {
+    server.mockImplementation(async () => answer(204))
+    await adminApi('jo').deletePerson('al')
+    expect(asked()).toEqual(['DELETE /api/admin/people/al'])
+    expect(beforeDeleting('Jo Smith')).toBe("Delete Jo Smith's login, name and address? What they made stays with their group. You can't undo this.")
   })
 
   it('says when someone was last here', () => {

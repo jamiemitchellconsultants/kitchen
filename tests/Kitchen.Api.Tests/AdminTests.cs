@@ -65,7 +65,8 @@ public class AdminTests(KitchenFactory factory) : IClassFixture<KitchenFactory>,
         (HttpMethod, string)[] paths =
         [
             (HttpMethod.Get, "people"), (HttpMethod.Post, $"people/{other.Owner}/deactivate"), (HttpMethod.Post, $"people/{other.Owner}/reactivate"),
-            (HttpMethod.Post, $"people/{other.Owner}/new-password"), (HttpMethod.Get, "groups"), (HttpMethod.Put, $"groups/{other.Group}/owner"),
+            (HttpMethod.Post, $"people/{other.Owner}/new-password"), (HttpMethod.Delete, $"people/{other.Owner}"),
+            (HttpMethod.Get, "groups"), (HttpMethod.Put, $"groups/{other.Group}/owner"),
         ];
         var agent = factory.Agent(admin, "kitchen:all");
         foreach (var (method, path) in paths)
@@ -73,8 +74,9 @@ public class AdminTests(KitchenFactory factory) : IClassFixture<KitchenFactory>,
             async Task<HttpStatusCode> Ask(HttpClient asking) => (await asking.SendAsync(new(method, $"/api/admin/{path}"), Stop)).StatusCode;
             foreach (var outsider in new[] { home.Client, factory.As(Guid.NewGuid()), agent }) Assert.Equal(HttpStatusCode.NotFound, await Ask(outsider));
             Assert.Equal(HttpStatusCode.Unauthorized, await Ask(factory.Nobody()));
-            // Nothing is sent, which only a path that is there can mind.
-            Assert.Equal(method == HttpMethod.Put ? HttpStatusCode.BadRequest : HttpStatusCode.OK, await Ask(client));
+            // Nothing is sent, which only a path that is there can mind. So is someone who isn't deactivated.
+            Assert.Equal(method == HttpMethod.Put ? HttpStatusCode.BadRequest : method == HttpMethod.Delete ? HttpStatusCode.Conflict : HttpStatusCode.OK,
+                await Ask(client));
         }
     }
 
@@ -397,6 +399,215 @@ public class AdminTests(KitchenFactory factory) : IClassFixture<KitchenFactory>,
         var back = await api.SignInAs(browser, home.Owner);
         Assert.Contains(back.Headers.GetValues("Set-Cookie"), cookie => cookie.StartsWith($"{SignIn.Session}=", StringComparison.Ordinal));
         Assert.Equal(HttpStatusCode.Unauthorized, await Get(browser));
+    }
+
+    private static Task<HttpResponseMessage> Delete(HttpClient admin, Guid person) => admin.DeleteAsync($"/api/admin/people/{person}", Stop);
+
+    private static async Task Refused(HttpStatusCode status, string why, Task<HttpResponseMessage> asked)
+    {
+        var response = await asked;
+        Assert.Equal(status, response.StatusCode);
+        Assert.Equal(why, (string?)(await response.Content.ReadFromJsonAsync<JsonObject>(Stop))!["detail"]);
+    }
+
+    /// <summary>What is kept about someone, as the database has it, and which groups they are in.</summary>
+    private Task<List<string>> Kept(Guid person) => factory.Read<string>("""
+        select people::text from people where id = $1 union all select members::text from members where person_id = $1 order by 1
+        """, person);
+
+    /// <summary>The tables that have this anywhere in a row, whatever the column. Only the notes' files aren't looked in.</summary>
+    private async Task<List<string>> TablesWith(string text)
+    {
+        var found = new List<string>();
+        var tables = await factory.Read<string[]>("""
+            select array[table_name::text, string_agg(quote_ident(column_name), ', ')] from information_schema.columns
+            where table_schema = current_schema() and data_type <> 'bytea' group by table_name order by table_name
+            """);
+        foreach (var table in tables)
+            if ((await factory.Read<bool>($"select exists (select from {table[0]} where strpos(lower(concat_ws(' ', {table[1]})), lower($1)) > 0)", text)).Single())
+                found.Add(table[0]);
+        return found;
+    }
+
+    /// <summary>Someone with a name of their own who was invited, by a link labelled with it, and can edit the group.</summary>
+    private async Task<(Guid Id, string Name, string Email, HttpClient Browser)> Invited(Household home)
+    {
+        var (id, browser) = (Guid.NewGuid(), factory.Browser());
+        var (name, email) = ($"Jo Smith {id:n}", $"jo-{id:n}@post.example.test");
+        var link = await Made(home.Client, "invitations", new() { ["role"] = "edit", ["label"] = $"{name}, {email}" });
+        await factory.SignInAs(browser, id, name, email);
+        (await browser.PostAsJsonAsync("/api/invitations/accept", new JsonObject { ["token"] = (string)link["token"]! }, Stop)).EnsureSuccessStatusCode();
+        return (id, name, email, browser);
+    }
+
+    [Fact]
+    public async Task Deleting_someone_leaves_no_name_or_address()
+    {
+        var (home, other) = (await factory.NewHousehold(), await factory.NewHousehold());
+        var (_, admin) = await factory.NewAdmin();
+        var (jo, name, email, _) = await Invited(home);
+        var theirs = KitchenFactory.Inside(home.Group, factory.As(jo));
+        await factory.Run("insert into members (group_id, person_id, role) values ($1, $2, 'view')", other.Group, jo);
+        var (waiting, used) = (await Made(theirs, "invitations", new() { ["role"] = "view" }), await Made(theirs, "invitations", new() { ["role"] = "view" }));
+        var friend = factory.As(Guid.NewGuid());
+        (await friend.PostAsJsonAsync("/api/invitations/accept", new JsonObject { ["token"] = (string)used["token"]! }, Stop)).EnsureSuccessStatusCode();
+        Assert.Equal(["invitations", "people"], await TablesWith(name));
+        Assert.Equal(["invitations", "people"], await TablesWith(email));
+
+        await Pressed(admin, jo, "deactivate");
+        Assert.Equal(HttpStatusCode.NoContent, (await Delete(admin, jo)).StatusCode);
+        Assert.Equal(["exists", "disable", "delete"], factory.KeycloakAdmin.AskedAbout(jo));
+        Assert.Empty(await TablesWith(name));
+        Assert.Empty(await TablesWith(email));
+        Assert.Equal([true], await factory.Read<bool>(
+            "select deleted_at is not null and deactivated_at is not null and sessions_from is not null and not keycloak_pending from people where id = $1", jo));
+
+        // They are in no list, and nobody is without a name in one.
+        Assert.DoesNotContain(await Everything(admin, "/api/admin/people"), row => (Guid)row["id"]! == jo || (string)row["name"]! == "");
+        foreach (var household in new[] { home, other })
+        {
+            Assert.DoesNotContain(await Everything(household.Client, "members"), row => (Guid)row["id"]! == jo || (string)row["name"]! == "");
+            var group = Assert.Single(await Everything(admin, "/api/admin/groups"), row => (Guid)row["id"]! == household.Group);
+            Assert.Equal((household == home ? 2 : 1, "Made-up person"), ((int)group["people"]!, (string)group["owner"]!));
+        }
+        foreach (var (link, state) in new[] { (waiting, "cancelled"), (used, "used") })
+        {
+            var looked = await factory.Nobody().PostAsJsonAsync("/api/invitations/look", new JsonObject { ["token"] = (string)link["token"]! }, Stop);
+            Assert.Equal($$"""{"state":"{{state}}"}""", await looked.Content.ReadAsStringAsync(Stop));
+        }
+        Assert.DoesNotContain(factory.Logged, line => line.Contains(name) || line.Contains(email));
+    }
+
+    [Fact]
+    public async Task What_they_made_stays_with_the_group()
+    {
+        var home = await factory.NewHousehold();
+        var (_, admin) = await factory.NewAdmin();
+        var (jo, _, _, _) = await Invited(home);
+        var things = await AccessTests.Furnish(home with { Client = KitchenFactory.Inside(home.Group, factory.As(jo)) }, jo);
+        string[] paths = ["rooms", $"rooms/{things.Room}/options", "products", "notes", $"notes/{things.Note}"];
+        async Task<string[]> Everything() => await Task.WhenAll(paths.Select(path => home.Client.GetStringAsync(path, Stop)));
+        var before = await Everything();
+
+        await Pressed(admin, jo, "deactivate");
+        Assert.Equal(HttpStatusCode.NoContent, (await Delete(admin, jo)).StatusCode);
+        Assert.Equal(before, await Everything());
+    }
+
+    [Fact]
+    public async Task Only_someone_deactivated_who_owns_nothing_can_be_deleted()
+    {
+        var (home, editor) = (await factory.NewHousehold(), Guid.NewGuid());
+        await factory.AddMember(home.Group, editor, GroupRole.Edit);
+        var (me, admin) = await factory.NewAdmin();
+        foreach (var person in new[] { home.Owner, me }) await Refused(HttpStatusCode.Conflict, "Deactivate them first.", Delete(admin, person));
+        await Pressed(admin, home.Owner, "deactivate");
+        var before = await Kept(home.Owner);
+        await Refused(HttpStatusCode.Conflict, "They own a group. Hand it to someone else first.", Delete(admin, home.Owner));
+        Assert.Equal(before, await Kept(home.Owner));
+        Assert.DoesNotContain("delete", factory.KeycloakAdmin.AskedAbout(home.Owner));
+        Assert.Empty(factory.KeycloakAdmin.AskedAbout(me));
+
+        Assert.Equal(HttpStatusCode.NoContent, (await HandOn(admin, home.Group, editor)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await Delete(admin, home.Owner)).StatusCode);
+        Assert.Single(await Kept(home.Owner));
+        foreach (var gone in new[] { home.Owner, Guid.NewGuid() }) Assert.Equal(HttpStatusCode.NotFound, (await Delete(admin, gone)).StatusCode);
+        Assert.Equal(["disable", "delete"], factory.KeycloakAdmin.AskedAbout(home.Owner));
+    }
+
+    [Fact]
+    public async Task If_Keycloak_does_not_answer_nothing_is_deleted()
+    {
+        var home = await factory.NewHousehold();
+        var (_, admin) = await factory.NewAdmin();
+        var (jo, _, _, _) = await Invited(home);
+        await Pressed(admin, jo, "deactivate");
+        var before = await Kept(jo);
+        factory.KeycloakAdmin.GoAway();
+        await Refused(HttpStatusCode.BadGateway, "Keycloak didn't confirm that the login is deleted, so nothing was changed here. Try again in a minute.",
+            Delete(admin, jo));
+        Assert.Equal(before, await Kept(jo));
+        Assert.Equal(2, before.Count);
+
+        factory.KeycloakAdmin.ComeBack();
+        Assert.Equal(HttpStatusCode.NoContent, (await Delete(admin, jo)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Someone_whose_login_is_gone_already_can_be_deleted()
+    {
+        // As when Keycloak did it, and its answer was lost.
+        var settings = new ConfigurationBuilder().AddInMemoryCollection(new KitchenFactory().Settings!).Build();
+        using var keycloak = new Keycloak(settings, TimeProvider.System, new KeycloakNetwork { Answer = _ => new(HttpStatusCode.NotFound) });
+        await using var api = new KitchenFactory { OtherKeycloakAdmin = keycloak };
+        var (home, jo, (_, admin)) = (await api.NewHousehold(), Guid.NewGuid(), await api.NewAdmin());
+        await api.AddMember(home.Group, jo, GroupRole.Edit);
+        await Pressed(admin, jo, "deactivate");
+        Assert.Equal(HttpStatusCode.NoContent, (await Delete(admin, jo)).StatusCode);
+        Assert.Equal([""], await api.Read<string>("select name || email from people where id = $1", jo));
+    }
+
+    [Fact]
+    public async Task Someone_deleted_stays_shut_out()
+    {
+        var home = await factory.NewHousehold();
+        var (_, admin) = await factory.NewAdmin();
+        var (jo, name, email, browser) = await Invited(home);
+        HttpClient[] theirs = [browser, factory.As(jo), factory.Agent(jo, "kitchen:all"), factory.Agent(jo, "kitchen:rooms")];
+        foreach (var client in theirs) Assert.Equal(HttpStatusCode.OK, await Get(client));
+        await Pressed(admin, jo, "deactivate");
+        Assert.Equal(HttpStatusCode.NoContent, (await Delete(admin, jo)).StatusCode);
+
+        var before = await Kept(jo);
+        foreach (var client in theirs)
+            foreach (var path in new[] { "/api/me", $"/api/groups/{home.Group}/rooms" }) Assert.Equal(HttpStatusCode.Unauthorized, await Get(client, path));
+        foreach (var button in new[] { "deactivate", "reactivate", "new-password" })
+            Assert.Equal(HttpStatusCode.NotFound, (await Press(admin, jo, button)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await HandOn(admin, Guid.NewGuid(), jo)).StatusCode);
+        // Keycloak's own sessions are gone with the account. This is if it lets them in all the same.
+        var link = await Made(home.Client, "invitations", new() { ["role"] = "edit" });
+        foreach (var roles in new string[][] { [], [SignIn.AdminRole] }) await factory.SignInAs(factory.Browser(), jo, name, email, roles);
+        var accepted = await factory.Agent(jo, "kitchen:all").PostAsJsonAsync("/api/invitations/accept", new JsonObject { ["token"] = (string)link["token"]! }, Stop);
+        Assert.Equal(HttpStatusCode.Unauthorized, accepted.StatusCode);
+        Assert.Equal(before, await Kept(jo));
+        Assert.Equal(["exists", "disable", "delete"], factory.KeycloakAdmin.AskedAbout(jo));
+    }
+
+    [Fact]
+    public async Task Reactivating_while_Keycloak_is_asked_to_delete_finds_nobody()
+    {
+        var home = await factory.NewHousehold();
+        var (_, admin) = await factory.NewAdmin();
+        var (jo, _, _, _) = await Invited(home);
+        await Pressed(admin, jo, "deactivate");
+        var (asked, finish) = Hold("delete");
+        var deleting = Delete(admin, jo);
+        await asked;
+        var reactivating = Press(admin, jo, "reactivate");
+        await TurnIsAwaited(jo, by: 1);
+        finish.SetResult();
+        Assert.Equal(HttpStatusCode.NoContent, (await deleting).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await reactivating).StatusCode);
+        Assert.DoesNotContain("enable", factory.KeycloakAdmin.AskedAbout(jo));
+    }
+
+    [Fact]
+    public async Task Someone_reactivated_just_before_is_not_deleted()
+    {
+        var home = await factory.NewHousehold();
+        var (_, admin) = await factory.NewAdmin();
+        var (jo, name, _, _) = await Invited(home);
+        await Pressed(admin, jo, "deactivate");
+        var (asked, finish) = Hold("enable");
+        var reactivating = Pressed(admin, jo, "reactivate");
+        await asked;
+        var deleting = Delete(admin, jo);
+        await TurnIsAwaited(jo, by: 1);
+        finish.SetResult();
+        Is(await reactivating, deactivated: false, pending: false);
+        await Refused(HttpStatusCode.Conflict, "Deactivate them first.", deleting);
+        Assert.Contains(await Kept(jo), row => row.Contains(name));
+        Assert.DoesNotContain("delete", factory.KeycloakAdmin.AskedAbout(jo));
     }
 
     [Fact]

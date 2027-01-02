@@ -118,6 +118,20 @@ public class CleanUpTests
     }
 
     [Fact]
+    public async Task The_clean_up_still_knows_someone_deleted()
+    {
+        await using var api = Start();
+        var ((_, admin), person) = (await api.NewAdmin(), Stranger(api));
+        await api.AddMember((await api.NewHousehold()).Group, person, GroupRole.Edit);
+        (await admin.PostAsync($"/api/admin/people/{person}/deactivate", null, Stop)).EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.DeleteAsync($"/api/admin/people/{person}", Stop)).StatusCode);
+
+        // Keycloak still lists the account, as from a copy that it read earlier.
+        for (var i = 0; i < 2; i++) await CleanUpOf(api).Run(Stop);
+        Assert.Equal(["disable", "delete"], api.KeycloakAdmin.AskedAbout(person));
+    }
+
+    [Fact]
     public async Task It_runs_every_hour_and_outlives_an_absent_Keycloak()
     {
         var clock = new FakeTimeProvider(Now);

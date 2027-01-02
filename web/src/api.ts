@@ -113,6 +113,8 @@ export function adminApi(admin: string) {
     people: (after?: string) => ask<PageOf<KnownPerson>>('GET', `people${from(after)}`),
     deactivate: (id: string) => ask<KnownPerson>('POST', `people/${id}/deactivate`),
     reactivate: (id: string) => ask<KnownPerson>('POST', `people/${id}/reactivate`),
+    /** Only for someone deactivated who owns no group. */
+    deletePerson: (id: string) => ask<void>('DELETE', `people/${id}`),
     newPassword: (id: string) => ask<{ password: string }>('POST', `people/${id}/new-password`),
     groups: (after?: string) => ask<PageOf<KnownGroup>>('GET', `groups${from(after)}`),
     handOn: (groupId: string, to: string) => ask<void>('PUT', `groups/${groupId}/owner`, { person: to }),

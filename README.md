@@ -62,7 +62,8 @@ notes. Each of them can **view**, can **edit**, or is the **owner**, who also de
 
 - **People** invites someone to your group, to view or to edit. You get a link to send them. It works once, for 7 days.
 - **Admin** is for whoever runs the site. It invites a household, who then name a group of their own. It also
-  deactivates people and gives them new passwords.
+  deactivates people and gives them new passwords. Someone deactivated who owns no group can be deleted: their login, name
+  and address go, and what they made stays with the group.
 
 Whoever opens a link creates an account, or signs in with the one they have. An account without an invitation opens
 nothing, and is deleted after a day.
