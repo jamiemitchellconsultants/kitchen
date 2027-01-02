@@ -47,7 +47,8 @@ public static class Admin
     {
         try
         {
-            await accounts.Reactivate(id, () => keycloak.Enable(id));
+            // Whoever asks was active when they were let in. If they have been deactivated since, this must not undo it.
+            if (id != http.Visitor().Person) await accounts.Reactivate(id, () => keycloak.Enable(id));
         }
         catch (Exception e)
         {

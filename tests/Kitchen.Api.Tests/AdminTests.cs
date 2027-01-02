@@ -1,6 +1,8 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Security.Claims;
 using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
@@ -295,6 +297,32 @@ public class AdminTests(KitchenFactory factory) : IClassFixture<KitchenFactory>,
 
         Is(await Pressed(admin, second, "deactivate"), deactivated: true, pending: false);
         Assert.Equal(HttpStatusCode.Unauthorized, await Get(other, "/api/admin/people"));
+    }
+
+    [Fact]
+    public async Task A_request_already_running_cannot_undo_its_own_deactivation()
+    {
+        var (id, admin) = await factory.NewAdmin();
+        Is(await Pressed(admin, id, "reactivate"), deactivated: false, pending: false);
+
+        // Their request has been let in, and they are deactivated before it does anything.
+        await factory.Deactivate(id);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var answer = new MemoryStream();
+        var http = new DefaultHttpContext
+        {
+            RequestServices = scope.ServiceProvider,
+            User = new(new ClaimsIdentity([new(Claims.Sub, id.ToString()), new(Claims.Admin, "true")], "test")),
+            Request = { Method = "POST", RouteValues = { ["id"] = id.ToString() } },
+            Response = { Body = answer },
+        };
+        var button = factory.Endpoints.Single(endpoint => endpoint.RoutePattern.RawText!.EndsWith("/people/{id:guid}/reactivate", StringComparison.Ordinal));
+        await button.RequestDelegate!(http);
+
+        Assert.Equal(200, http.Response.StatusCode);
+        Assert.True((bool)JsonNode.Parse(answer.ToArray())!["deactivated"]!);
+        Assert.True((await factory.Read<bool>("select deactivated_at is not null from people where id = $1", id)).Single());
+        Assert.Empty(factory.KeycloakAdmin.AskedAbout(id));
     }
 
     [Fact]
