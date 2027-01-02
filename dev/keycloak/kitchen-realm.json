@@ -103,7 +103,7 @@
     {
       "name": "kitchen:view",
       "protocol": "openid-connect",
-      "attributes": { "include.in.token.scope": "true", "display.on.consent.screen": "true", "consent.screen.text": "Look at your kitchens" },
+      "attributes": { "include.in.token.scope": "true", "display.on.consent.screen": "true", "consent.screen.text": "Look at your kitchens, with their notes and photos" },
       "protocolMappers": [
         {
           "name": "kitchen audience",
@@ -116,7 +116,7 @@
     {
       "name": "kitchen:edit",
       "protocol": "openid-connect",
-      "attributes": { "include.in.token.scope": "true", "display.on.consent.screen": "true", "consent.screen.text": "Change your kitchens" },
+      "attributes": { "include.in.token.scope": "true", "display.on.consent.screen": "true", "consent.screen.text": "Change your designs, and add products, notes and photos" },
       "protocolMappers": [
         {
           "name": "kitchen audience",

@@ -22,6 +22,8 @@ public class AgentTests(KitchenFactory factory) : IClassFixture<KitchenFactory>
 
     private const string NotForAgents = "An agent can't do this. Sign in on Kitchen's page instead.";
     private const string NoLocking = "An agent can't lock or unlock a design.";
+    private const string NoReplacing = "An agent can't replace a note. Choose another name.";
+    private const string OnlyLook = "You can look at this kitchen, but not change it.";
 
     // Something that anyone signed in can read.
     private const string SignedInOnly = "/openapi/v1.json";
@@ -86,9 +88,9 @@ public class AgentTests(KitchenFactory factory) : IClassFixture<KitchenFactory>
     private static readonly Dictionary<string, string> Least = new()
     {
         ["GET rooms"] = View, ["GET rooms/{id:guid}"] = View, ["GET rooms/{roomId:guid}/options"] = View, ["GET options/{id:guid}"] = View,
-        ["GET products"] = View,
+        ["GET products"] = View, ["GET notes"] = View, ["GET notes/{name}"] = View,
         ["POST rooms/{roomId:guid}/options"] = Edit, ["POST options/{id:guid}/copy"] = Edit, ["PUT options/{id:guid}"] = Edit,
-        ["POST products"] = Edit, ["POST products/read"] = Edit,
+        ["POST products"] = Edit, ["POST products/read"] = Edit, ["PUT notes/{name}"] = Edit,
     };
 
     [Theory]
@@ -154,7 +156,7 @@ public class AgentTests(KitchenFactory factory) : IClassFixture<KitchenFactory>
     }
 
     [Fact]
-    public async Task An_edit_agent_cannot_delete_or_reach_notes()
+    public async Task An_edit_agent_cannot_delete_or_replace_what_is_there()
     {
         var home = await factory.NewHousehold();
         var things = await Furnish(home, home.Owner);
@@ -167,9 +169,95 @@ public class AgentTests(KitchenFactory factory) : IClassFixture<KitchenFactory>
             await Refused(NotForAgents, agent.DeleteAsync(path, Stop));
         await Refused(NotForAgents, agent.PutAsJsonAsync($"rooms/{things.Room}", Sample("room.json"), Stop));
         await Refused(NotForAgents, agent.PutAsJsonAsync($"products/{things.Product}", Hob(), Stop));
-        await Refused(NotForAgents, PutNote(agent, things.Note, "Theirs"u8.ToArray()));
-        foreach (var path in new[] { "notes", $"notes/{things.Note}" }) await Refused(NotForAgents, agent.GetAsync(path, Stop));
+        await NotReplaced(PutNote(agent, things.Note, "Theirs"u8.ToArray()));
         Assert.Equal(before, await Everything());
+    }
+
+    private static async Task NotReplaced(Task<HttpResponseMessage> asked)
+    {
+        var response = await asked;
+        Assert.Equal((HttpStatusCode.Conflict, NoReplacing), (response.StatusCode, await Why(response)));
+    }
+
+    private static Task<HttpResponseMessage> PutPhoto(HttpClient client, string name, byte[] content, string title = "The hob") =>
+        client.PutAsync($"notes/{name}?title={Uri.EscapeDataString(title)}&section=photos", new ByteArrayContent(content), Stop);
+
+    [Fact]
+    public async Task A_view_agent_reads_notes_and_adds_none()
+    {
+        var (home, other) = (await factory.NewHousehold(), await factory.NewHousehold());
+        await Furnish(home, home.Owner);
+        await Furnish(other, other.Owner);
+        var agent = AgentIn(home.Group, home.Owner, View);
+        var listed = await agent.GetStringAsync("notes", Stop);
+        Assert.Equal(await home.Client.GetStringAsync("notes", Stop), listed);
+        Assert.Equal("plan.md", (string?)Assert.Single(JsonNode.Parse(listed)!.AsArray())!["name"]);
+        Assert.Equal("Ours", await agent.GetStringAsync("notes/plan.md", Stop));
+
+        await Refused(NotForAgents, PutPhoto(agent, "hob.jpg", [1, 2, 3]));
+        await Refused(NotForAgents, agent.DeleteAsync("notes/plan.md", Stop));
+        Assert.Equal(listed, await home.Client.GetStringAsync("notes", Stop));
+
+        foreach (var scope in new[] { View, Edit, All })
+        {
+            var stranger = AgentIn(other.Group, home.Owner, scope);
+            foreach (var path in new[] { "notes", "notes/plan.md" }) Assert.Equal(HttpStatusCode.NotFound, await Get(stranger, path));
+            foreach (var name in new[] { "plan.md", "new.md" })
+                Assert.Equal(HttpStatusCode.NotFound, (await PutNote(stranger, name, "Theirs"u8.ToArray())).StatusCode);
+        }
+        Assert.Equal("plan.md", (string?)Assert.Single((await other.Client.GetFromJsonAsync<JsonArray>("notes", Stop))!)!["name"]);
+    }
+
+    [Fact]
+    public async Task An_edit_agent_adds_a_photo_and_cannot_replace_it()
+    {
+        // With space for 1,000 bytes, so that a note that is there is what it hears about, even when its own wouldn't fit.
+        await using var small = new KitchenFactory { Settings = { ["Limits:NotesPerGroup"] = "1000" } };
+        var home = await small.NewHousehold();
+        var agent = KitchenFactory.Inside(home.Group, small.Agent(home.Owner, Edit));
+        (await PutNote(home.Client, "plan.md", new byte[500])).EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.OK, (await PutPhoto(agent, "hob.jpg", [1, 2, 3])).StatusCode);
+        Assert.Equal([1, 2, 3], await agent.GetByteArrayAsync("notes/hob.jpg", Stop));
+
+        var before = await home.Client.GetStringAsync("notes", Stop);
+        foreach (var name in new[] { "hob.jpg", "plan.md" })
+            foreach (var size in new[] { 3, 900 })
+                await NotReplaced(agent.PutAsync($"notes/{name}?title=Changed&section=drawings&outOfDate=true", new ByteArrayContent(new byte[size]), Stop));
+        Assert.Equal(before, await home.Client.GetStringAsync("notes", Stop));
+        Assert.Equal([1, 2, 3], await home.Client.GetByteArrayAsync("notes/hob.jpg", Stop));
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, (await PutPhoto(agent, "sink.jpg", new byte[600])).StatusCode);
+
+        // Its person still can, and so can a script with everything.
+        Assert.Equal(HttpStatusCode.OK, (await PutPhoto(home.Client, "hob.jpg", [4])).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await PutPhoto(KitchenFactory.Inside(home.Group, small.Agent(home.Owner, All)), "hob.jpg", [5])).StatusCode);
+        Assert.Equal([5], await agent.GetByteArrayAsync("notes/hob.jpg", Stop));
+    }
+
+    [Fact]
+    public async Task Of_10_notes_that_agents_add_at_once_with_one_name_one_is_saved()
+    {
+        var home = await factory.NewHousehold();
+        var agent = AgentIn(home.Group, home.Owner, Edit);
+        var sent = await Task.WhenAll(Enumerable.Range(0, 10).Select(i => PutPhoto(agent, "hob.jpg", [(byte)i], $"Photo {i}")));
+        var saved = Array.FindIndex(sent, response => response.StatusCode == HttpStatusCode.OK);
+        for (var i = 0; i < sent.Length; i++)
+            if (i != saved) await NotReplaced(Task.FromResult(sent[i]));
+        Assert.Equal([(byte)saved], await home.Client.GetByteArrayAsync("notes/hob.jpg", Stop));
+        Assert.Equal($"Photo {saved}", (string?)Assert.Single((await home.Client.GetFromJsonAsync<JsonArray>("notes", Stop))!)!["title"]);
+    }
+
+    [Fact]
+    public async Task A_note_saved_while_an_agent_adds_one_with_its_name_stays_as_it_was()
+    {
+        var home = await factory.NewHousehold();
+        var agent = AgentIn(home.Group, home.Owner, Edit);
+        // Straight into the table, so only the statement that saves the agent's can find it.
+        await NotReplaced(factory.AskDuring($"""
+            insert into notes (group_id, name, title, section, out_of_date, content)
+            values ('{home.Group}', 'hob.jpg', 'Ours', 'Photos', false, '\x01')
+            """, () => PutPhoto(agent, "hob.jpg", [2])));
+        Assert.Equal([1], await home.Client.GetByteArrayAsync("notes/hob.jpg", Stop));
+        Assert.Equal("Ours", (string?)Assert.Single((await home.Client.GetFromJsonAsync<JsonArray>("notes", Stop))!)!["title"]);
     }
 
     [Fact]
@@ -226,11 +314,10 @@ public class AgentTests(KitchenFactory factory) : IClassFixture<KitchenFactory>
         var script = AgentIn(home.Group, await Join(home.Group, GroupRole.Edit), $"{View} {All} {Edit}");
         var viewers = AgentIn(home.Group, await Join(home.Group, GroupRole.View), All);
 
-        const string onlyLook = "You can look at this kitchen, but not change it.";
         Assert.Equal(HttpStatusCode.OK, await Get(viewers, $"notes/{things.Note}"));
-        await Refused(onlyLook, PutNote(viewers, things.Note, "Theirs"u8.ToArray()));
+        await Refused(OnlyLook, PutNote(viewers, things.Note, "Theirs"u8.ToArray()));
         foreach (var path in new[] { option, room, $"products/{things.Product}", $"notes/{things.Note}" })
-            await Refused(onlyLook, viewers.DeleteAsync(path, Stop));
+            await Refused(OnlyLook, viewers.DeleteAsync(path, Stop));
 
         Assert.Equal(HttpStatusCode.OK, await Put(script, option, Design(locked: true)));
         Assert.Equal(HttpStatusCode.Conflict, (await script.DeleteAsync(option, Stop)).StatusCode);
@@ -273,27 +360,30 @@ public class AgentTests(KitchenFactory factory) : IClassFixture<KitchenFactory>
     public async Task An_agent_never_does_more_than_its_person()
     {
         var home = await factory.NewHousehold();
-        var option = $"options/{(await Furnish(home, home.Owner)).Option}";
+        var things = await Furnish(home, home.Owner);
+        var (option, note) = ($"options/{things.Option}", $"notes/{things.Note}");
         var person = await Join(home.Group, GroupRole.Edit);
         var agent = AgentIn(home.Group, person, Edit);
         Assert.Equal(HttpStatusCode.OK, await Put(agent, option, Design()));
 
         (await home.Client.PutAsJsonAsync($"members/{person}", new JsonObject { ["role"] = "view" }, Stop)).EnsureSuccessStatusCode();
-        await Refused("You can look at this kitchen, but not change it.", agent.PutAsJsonAsync(option, Design(), Stop));
-        Assert.Equal(HttpStatusCode.OK, await Get(agent, option));
+        await Refused(OnlyLook, agent.PutAsJsonAsync(option, Design(), Stop));
+        foreach (var name in new[] { things.Note, "new.md" }) await Refused(OnlyLook, PutNote(agent, name, "Theirs"u8.ToArray()));
+        foreach (var path in new[] { option, "notes", note }) Assert.Equal(HttpStatusCode.OK, await Get(agent, path));
         // The agent's own limit is named first.
         await Refused(NotForAgents, AgentIn(home.Group, person, View).PutAsJsonAsync(option, Design(), Stop));
 
         (await home.Client.DeleteAsync($"members/{person}", Stop)).EnsureSuccessStatusCode();
-        Assert.Equal(HttpStatusCode.NotFound, await Get(agent, option));
+        foreach (var path in new[] { option, "notes", note }) Assert.Equal(HttpStatusCode.NotFound, await Get(agent, path));
         Assert.Equal(HttpStatusCode.OK, await Get(agent, "/api/me"));
 
         var (_, admin) = await factory.NewAdmin();
         foreach (var button in new[] { "deactivate", "reactivate" })
         {
             (await admin.PostAsync($"/api/admin/people/{person}/{button}", null, Stop)).EnsureSuccessStatusCode();
-            foreach (var path in new[] { option, "/api/me", SignedInOnly, "/no-such-path" })
+            foreach (var path in new[] { option, "notes", note, "/api/me", SignedInOnly, "/no-such-path" })
                 Assert.Equal(HttpStatusCode.Unauthorized, await Get(agent, path));
+            Assert.Equal(HttpStatusCode.Unauthorized, (await PutNote(agent, "new.md", "Theirs"u8.ToArray())).StatusCode);
         }
     }
 
@@ -468,11 +558,11 @@ public class AgentTests(KitchenFactory factory) : IClassFixture<KitchenFactory>
     public async Task A_bad_token_does_not_fall_back_to_the_cookie()
     {
         var home = await factory.NewHousehold();
-        Assert.Equal(HttpStatusCode.OK, await Get(home.Client, "rooms"));
+        foreach (var path in new[] { "rooms", "invitations" }) Assert.Equal(HttpStatusCode.OK, await Get(home.Client, path));
         foreach (var authorization in new[] { "Bearer", "Bearer something-else", "Basic bm9ib2R5", $"Bearer {Bad("expired 10 minutes ago", home.Owner)}" })
             Assert.Equal((authorization, HttpStatusCode.Unauthorized), (authorization, await Send(home.Client, "rooms", authorization)));
         // A good one is the agent's request, and no more than that.
-        Assert.Equal(HttpStatusCode.Forbidden, await Send(home.Client, "notes", $"Bearer {factory.Keycloak.AccessToken(home.Owner, Edit)}"));
+        Assert.Equal(HttpStatusCode.Forbidden, await Send(home.Client, "invitations", $"Bearer {factory.Keycloak.AccessToken(home.Owner, Edit)}"));
     }
 
     [Theory]
