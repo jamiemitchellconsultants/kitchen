@@ -61,14 +61,19 @@ public sealed class Store(NpgsqlDataSource db, JsonSerializerOptions json)
     /// <summary>
     /// Returns null when the option does not exist, or is locked and this would do more than unlock it. A page
     /// opened before it was locked doesn't know about the lock, so leaving it out isn't enough to change anything.
+    /// Without <paramref name="mayLock"/>, it also returns null when this would lock or unlock the option.
     /// </summary>
-    public Task<StoredOption?> ReplaceOption(Guid group, Guid id, DesignOption option) =>
+    public Task<StoredOption?> ReplaceOption(Guid group, Guid id, DesignOption option, bool mayLock) =>
         One($"""
             update options set document = $3, updated_at = now()
-            where id = $2 and {InGroup}
-                and (document->'locked' is distinct from 'true' or document - 'locked' = $3 - 'locked')
+            where id = $2 and {InGroup} and {CanBecome} and ($4 or not {TurnsLock})
             returning id, room_id, updated_at, document
-            """, ReadOption, Id(group), Id(id), Document(option));
+            """, ReadOption, Id(group), Id(id), Document(option), new() { Value = mayLock });
+
+    /// <summary>Whether someone who may lock and unlock could replace the option with this, and nobody else.</summary>
+    public async Task<bool> NeedsLocking(Guid group, Guid id, DesignOption option) =>
+        (await Query($"select from options where id = $2 and {InGroup} and {CanBecome} and {TurnsLock}",
+            _ => true, Id(group), Id(id), Document(option))).Count > 0;
 
     /// <summary>Returns false when the option does not exist or is locked.</summary>
     public Task<bool> DeleteOption(Guid group, Guid id) =>
@@ -95,6 +100,10 @@ public sealed class Store(NpgsqlDataSource db, JsonSerializerOptions json)
 
     // An option belongs to its room's group. $1 is the group.
     private const string InGroup = "room_id in (select id from rooms where group_id = $1)";
+
+    // $3 is what an option would become. "Not locked" can be said or left out.
+    private const string CanBecome = "(document->'locked' is distinct from 'true' or document - 'locked' = $3 - 'locked')";
+    private const string TurnsLock = "((document->'locked' is not distinct from 'true') <> ($3->'locked' is not distinct from 'true'))";
 
     private const string NoteColumns = "name, updated_at, title, section, out_of_date, length(content)";
 

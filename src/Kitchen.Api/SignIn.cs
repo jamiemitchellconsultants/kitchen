@@ -12,7 +12,7 @@ using Npgsql;
 
 namespace Kitchen.Api;
 
-/// <summary>Whoever is signed in, and the groups they belong to.</summary>
+/// <summary>Whoever is signed in, or whose agent this is, and the groups they belong to. An agent is no admin.</summary>
 public record Me(Guid Id, string Name, string Email, bool Admin, IReadOnlyList<Membership> Groups);
 
 /// <summary>Where the page goes next, to sign out of Keycloak too.</summary>
@@ -21,10 +21,12 @@ public record SignedOut(string Url);
 /// <summary>Signs people in with Keycloak, and keeps them signed in with a cookie that the page can't read.</summary>
 public static class SignIn
 {
-    /// <summary>The names of the two ways to sign in. The first is also the cookie's name.</summary>
+    /// <summary>The names of the ways to sign in. The first is also the cookie's name.</summary>
     public const string Session = "kitchen";
     public const string Keycloak = "keycloak";
+    public const string Agent = "agent";
 
+    private const string SessionOrAgent = "session-or-agent";
     private const string IdToken = "id_token";
     internal const string AdminRole = "kitchen-admin";
 
@@ -36,7 +38,12 @@ public static class SignIn
         var (authority, client, secret) = (Needed("Authority"), Needed("ClientId"), Needed("ClientSecret"));
         var metadata = builder.Configuration["SignIn:MetadataAddress"];
 
-        builder.Services.AddAuthentication(Session).AddCookie(Session, options =>
+        // One default for both, because UseDeactivation only sees whoever the default signs in. A request that says who is
+        // asking is never the cookie's, even if what it says is no good.
+        var signIn = builder.Services.AddAuthentication(SessionOrAgent).AddPolicyScheme(SessionOrAgent, null, options =>
+            options.ForwardDefaultSelector = http => http.Request.Headers.ContainsKey("Authorization") ? Agent : Session);
+        signIn.AddAgents(authority, metadata, builder.Configuration["SignIn:AgentAudience"]);
+        signIn.AddCookie(Session, options =>
         {
             options.Cookie.Name = Session;
             options.Cookie.HttpOnly = true;
@@ -124,18 +131,20 @@ public static class SignIn
         {
             var visitor = http.Visitor();
             await accounts.Seen(visitor.Person);
-            return new Me(visitor.Person, visitor.Name, visitor.Email, visitor.Admin, await accounts.GroupsOf(visitor.Person));
-        }).PeopleOnly().WithTags("Signing in");
+            var (name, email) = (visitor.Name, visitor.Email);
+            if (visitor.IsAgent && await accounts.Person(visitor.Person) is { } person) (name, email) = (person.Name, person.Email);
+            return new Me(visitor.Person, name, email, visitor.Admin, await accounts.GroupsOf(visitor.Person));
+        }).WithTags("Signing in");
     }
 
     /// <summary>
-    /// Refuses a change that someone's browser was made to send by another site. It goes
-    /// after authentication.
+    /// Refuses a change that someone's browser was made to send by another site. A browser
+    /// never sends an agent's token by itself, so agents can do without this. It goes after authentication.
     /// </summary>
     public static void UseSameOrigin(this WebApplication app) => app.Use(async (http, next) =>
     {
         // UseDeactivation has signed out whoever is deactivated, so they get 401 and not 403.
-        if (!http.IsSignedIn() || IsSafe(http.Request.Method) || IsFromHere(http.Request)) await next(http);
+        if (!http.IsSignedIn() || http.Visitor().IsAgent || IsSafe(http.Request.Method) || IsFromHere(http.Request)) await next(http);
         else await Results.Problem("This change didn't come from Kitchen's own page.", statusCode: 403).ExecuteAsync(http);
 
         static bool IsSafe(string method) => HttpMethods.IsGet(method) || HttpMethods.IsHead(method) || HttpMethods.IsOptions(method);

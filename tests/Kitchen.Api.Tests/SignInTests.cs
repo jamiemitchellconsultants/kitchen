@@ -324,15 +324,16 @@ public class SignInTests(KitchenFactory factory) : IClassFixture<KitchenFactory>
         {
             var request = new HttpRequestMessage(HttpMethod.Post, $"/api/groups/{home.Group}/products") { Content = JsonContent.Create(Hob()) };
             request.Headers.Add("Origin", origin);
-            if (authorization is not null) request.Headers.Add("Authorization", authorization);
+            if (authorization is not null) Assert.True(request.Headers.TryAddWithoutValidation("Authorization", authorization));
             return (await browser.SendAsync(request, Stop)).StatusCode;
         }
 
-        foreach (var authorization in new[] { null, "Basic bm9ib2R5", "Bearer something-else" })
-        {
-            Assert.Equal(HttpStatusCode.Forbidden, await Add("https://evil.example.test", authorization));
-            Assert.Equal(HttpStatusCode.Created, await Add("http://localhost", authorization));
-        }
+        Assert.Equal(HttpStatusCode.Forbidden, await Add("https://evil.example.test", null));
+        Assert.Equal(HttpStatusCode.Created, await Add("http://localhost", null));
+        // With any of these it is no longer the session's request, so it is nobody's.
+        foreach (var authorization in new[] { "Basic bm9ib2R5", "Bearer something-else" })
+            foreach (var origin in new[] { "https://evil.example.test", "http://localhost" })
+                Assert.Equal(HttpStatusCode.Unauthorized, await Add(origin, authorization));
     }
 
     [Fact]

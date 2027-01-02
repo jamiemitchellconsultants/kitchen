@@ -12,17 +12,31 @@ public static class Claims
     public const string Email = "email";
     /// <summary>"true" for an admin.</summary>
     public const string Admin = "admin";
-    /// <summary>When they signed in to Kitchen. It stays the same for as long as the session lasts.</summary>
+    /// <summary>
+    /// When they signed in to Kitchen. It stays the same for as long as the session lasts. For an agent, when its token
+    /// was made.
+    /// </summary>
     public const string SignedInAt = "signed_in_at";
+    /// <summary>What an agent may do, by Keycloak's name for it. A person has none.</summary>
+    public const string AgentScope = "agent_scope";
 }
 
-/// <summary>Whoever is signed in.</summary>
-public record Visitor(Guid Person, string Name, string Email, bool Admin, DateTime? SignedInAt);
+/// <summary>Whoever is signed in, or whose agent this is. An agent has no name or email here.</summary>
+public record Visitor(Guid Person, string Name, string Email, bool Admin, AgentScope? AgentScope, DateTime? SignedInAt)
+{
+    public bool IsAgent => AgentScope is not null;
+
+    /// <summary>Locking a design keeps it as it is, so an agent needs leave to do anything before it can change that.</summary>
+    public bool MayLock => AgentScope is null or Api.AgentScope.All;
+}
 
 /// <summary>Endpoint metadata: the least that someone must be able to do in the group.</summary>
 public record Needed(GroupRole Role);
 
-/// <summary>Endpoint metadata: for people themselves, and not for a program that acts for them.</summary>
+/// <summary>Endpoint metadata: the least that an agent must be allowed to do.</summary>
+public record NeededOfAgents(AgentScope Scope);
+
+/// <summary>Endpoint metadata: agents are refused.</summary>
 public record PeopleOnlyPath;
 
 /// <summary>Endpoint metadata: only a signed-in admin gets in.</summary>
@@ -43,28 +57,47 @@ public static class Access
         var group = app.MapGroup("/api/groups/{group:guid}");
         ((IEndpointConventionBuilder)group).Finally(endpoint =>
         {
-            var needed = endpoint.Metadata.OfType<Needed>().LastOrDefault()
+            var rule = Rule.Of(endpoint.Metadata)
                 ?? throw new InvalidOperationException($"{endpoint.DisplayName} doesn't say who may use it. Add .Needs(...).");
-            CheckFirst(endpoint, http => Refusal(http, needed.Role));
+            CheckFirst(endpoint, http => Refusal(http, rule));
         });
         return group;
     }
 
-    /// <summary>Everything for admins goes in here. To anyone else who is signed in, these paths don't exist.</summary>
+    /// <summary>
+    /// Everything for admins goes in here. To anyone else who is signed in, these paths don't exist, and an admin's agent
+    /// is no admin.
+    /// </summary>
     public static RouteGroupBuilder MapAdminApi(this WebApplication app)
     {
         var admin = app.MapGroup("/api/admin").WithMetadata(new AdminOnlyPath());
         ((IEndpointConventionBuilder)admin).Finally(endpoint => CheckFirst(endpoint, http => Task.FromResult(
-            http.Visitor().Admin ? null : Results.NotFound())));
+            http.Visitor() is { Admin: true, IsAgent: false } ? null : Results.NotFound())));
         return admin;
     }
 
     public static TBuilder Needs<TBuilder>(this TBuilder builder, GroupRole role) where TBuilder : IEndpointConventionBuilder =>
         builder.WithMetadata(new Needed(role));
 
-    /// <summary>Keeps this for people themselves. Nobody else can sign in yet, so there is nobody to refuse.</summary>
-    public static TBuilder PeopleOnly<TBuilder>(this TBuilder builder) where TBuilder : IEndpointConventionBuilder =>
+    /// <summary>
+    /// Lets in agents with less than <see cref="AgentScope.All"/>, which a path in a group needs if it doesn't say. It does
+    /// nothing outside a group.
+    /// </summary>
+    public static TBuilder Agents<TBuilder>(this TBuilder builder, AgentScope scope) where TBuilder : IEndpointConventionBuilder =>
+        builder.WithMetadata(new NeededOfAgents(scope));
+
+    /// <summary>Refuses agents. In a group, whether their person is in it is checked first.</summary>
+    public static TBuilder PeopleOnly<TBuilder>(this TBuilder builder) where TBuilder : IEndpointConventionBuilder
+    {
         builder.WithMetadata(new PeopleOnlyPath());
+        builder.Finally(endpoint =>
+        {
+            if (endpoint.Metadata.OfType<NeededOfAgents>().Any())
+                throw new InvalidOperationException($"{endpoint.DisplayName} is for people only, and lets agents in. Remove one of them.");
+            CheckFirst(endpoint, http => Task.FromResult(http.IsSignedIn() && http.Visitor().IsAgent ? NotForAgents() : null));
+        });
+        return builder;
+    }
 
     /// <summary>Makes every path now, so that one that doesn't say who may use it stops the start.</summary>
     public static void CheckPaths(this WebApplication app)
@@ -90,6 +123,7 @@ public static class Access
         return new(
             Guid.Parse(Claim(Claims.Sub) ?? throw new InvalidOperationException("Nobody is signed in.")),
             Claim(Claims.Name) ?? "", Claim(Claims.Email) ?? "", Claim(Claims.Admin) == "true",
+            Claim(Claims.AgentScope) is { } scope ? AgentScopes.Named[scope] : null,
             Claim(Claims.SignedInAt) is { } time ? DateTime.Parse(time, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind) : null);
     }
 
@@ -104,9 +138,11 @@ public static class Access
     public static async Task<IResult> RefusalNow(this HttpContext http)
     {
         if (!await http.IsStillSignedIn()) return Results.Unauthorized();
-        var needed = http.GetEndpoint()?.Metadata.GetMetadata<Needed>();
-        return (needed is null ? null : await Refusal(http, needed.Role)) ?? Results.NotFound();
+        var rule = Rule.Of(http.GetEndpoint()?.Metadata ?? []);
+        return (rule is null ? null : await Refusal(http, rule)) ?? Results.NotFound();
     }
+
+    private static IResult NotForAgents() => Results.Problem("An agent can't do this. Sign in on Kitchen's page instead.", statusCode: 403);
 
     public static IResult NotTheOwner() => Results.Problem("Only the group's owner can do this.", statusCode: 403);
 
@@ -119,13 +155,27 @@ public static class Access
         return http.RequestServices.GetRequiredService<AccountStore>().IsActive(visitor.Person, visitor.SignedInAt ?? DateTime.UnixEpoch);
     }
 
-    private static async Task<IResult?> Refusal(HttpContext http, GroupRole needed)
+    /// <summary>What a path in a group asks for. Without a scope, no agent gets in.</summary>
+    private sealed record Rule(GroupRole Role, AgentScope? Agents)
+    {
+        /// <summary>Returns null when the path doesn't say who may use it.</summary>
+        public static Rule? Of(IEnumerable<object> metadata)
+        {
+            if (metadata.OfType<Needed>().LastOrDefault() is not { } needed) return null;
+            if (metadata.OfType<PeopleOnlyPath>().Any()) return new(needed.Role, null);
+            return new(needed.Role, metadata.OfType<NeededOfAgents>().LastOrDefault()?.Scope ?? AgentScope.All);
+        }
+    }
+
+    private static async Task<IResult?> Refusal(HttpContext http, Rule needed)
     {
         if (!http.IsSignedIn()) return Results.Unauthorized();
+        var visitor = http.Visitor();
         var group = Guid.Parse((string)http.Request.RouteValues["group"]!);
-        if (await http.RequestServices.GetRequiredService<AccountStore>().RoleOf(group, http.Visitor().Person) is not { } role)
+        if (await http.RequestServices.GetRequiredService<AccountStore>().RoleOf(group, visitor.Person) is not { } role)
             return Results.NotFound();
-        if (role < needed)
+        if (visitor.AgentScope is { } scope && !(scope >= needed.Agents)) return NotForAgents();
+        if (role < needed.Role)
             return role == GroupRole.View
                 ? Results.Problem("You can look at this kitchen, but not change it.", statusCode: 403)
                 : NotTheOwner();

@@ -67,10 +67,11 @@ public class AdminTests(KitchenFactory factory) : IClassFixture<KitchenFactory>,
             (HttpMethod.Get, "people"), (HttpMethod.Post, $"people/{other.Owner}/deactivate"), (HttpMethod.Post, $"people/{other.Owner}/reactivate"),
             (HttpMethod.Post, $"people/{other.Owner}/new-password"), (HttpMethod.Get, "groups"), (HttpMethod.Put, $"groups/{other.Group}/owner"),
         ];
+        var agent = factory.Agent(admin, "kitchen:all");
         foreach (var (method, path) in paths)
         {
             async Task<HttpStatusCode> Ask(HttpClient asking) => (await asking.SendAsync(new(method, $"/api/admin/{path}"), Stop)).StatusCode;
-            foreach (var outsider in new[] { home.Client, factory.As(Guid.NewGuid()) }) Assert.Equal(HttpStatusCode.NotFound, await Ask(outsider));
+            foreach (var outsider in new[] { home.Client, factory.As(Guid.NewGuid()), agent }) Assert.Equal(HttpStatusCode.NotFound, await Ask(outsider));
             Assert.Equal(HttpStatusCode.Unauthorized, await Ask(factory.Nobody()));
             // Nothing is sent, which only a path that is there can mind.
             Assert.Equal(method == HttpMethod.Put ? HttpStatusCode.BadRequest : HttpStatusCode.OK, await Ask(client));

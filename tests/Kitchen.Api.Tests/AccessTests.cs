@@ -18,7 +18,7 @@ public partial class AccessTests(KitchenFactory factory) : IClassFixture<Kitchen
 {
     private static readonly CancellationToken Stop = TestContext.Current.CancellationToken;
 
-    private record Things(Guid Group, Guid Caller, Guid Room, Guid Option, Guid Product, string Note, Guid Invitation);
+    internal record Things(Guid Group, Guid Caller, Guid Room, Guid Option, Guid Product, string Note, Guid Invitation);
 
     // What goes in a path's braces, by the word before them.
     private static readonly Dictionary<string, Func<Things, object>> Fillings = new()
@@ -35,41 +35,41 @@ public partial class AccessTests(KitchenFactory factory) : IClassFixture<Kitchen
     [GeneratedRegex(@"([^/]+)/\{[^}]+\}")]
     private static partial Regex Gap();
 
-    private static string Fill(string path, Things things) => Gap().Replace(path, gap =>
+    internal static string Fill(string path, Things things) => Gap().Replace(path, gap =>
     {
         var word = gap.Groups[1].Value;
         Assert.True(Fillings.ContainsKey(word), $"Say in {nameof(Fillings)} what goes after \"{word}/\" in {path}.");
         return $"{word}/{Fillings[word](things)}";
     });
 
-    private static string PathOf(RouteEndpoint endpoint) => "/" + endpoint.RoutePattern.RawText!.Trim('/');
+    internal static string PathOf(RouteEndpoint endpoint) => "/" + endpoint.RoutePattern.RawText!.Trim('/');
 
-    private static bool IsInAGroup(RouteEndpoint endpoint) => PathOf(endpoint).StartsWith("/api/groups/", StringComparison.Ordinal);
+    internal static bool IsInAGroup(RouteEndpoint endpoint) => PathOf(endpoint).StartsWith("/api/groups/", StringComparison.Ordinal);
 
-    private static bool IsForAdmins(RouteEndpoint endpoint) => PathOf(endpoint).StartsWith("/api/admin", StringComparison.Ordinal);
+    internal static bool IsForAdmins(RouteEndpoint endpoint) => PathOf(endpoint).StartsWith("/api/admin", StringComparison.Ordinal);
 
-    private static IEnumerable<string> MethodsOf(RouteEndpoint endpoint) =>
+    internal static IEnumerable<string> MethodsOf(RouteEndpoint endpoint) =>
         endpoint.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods ?? ["GET"];
 
-    private static JsonNode Sample(string file) =>
+    internal static JsonNode Sample(string file) =>
         JsonNode.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "samples", file)))!;
 
-    private static JsonObject Hob() => new()
+    internal static JsonObject Hob() => new()
     {
         ["name"] = "Made-up hob", ["kind"] = "appliance", ["model"] = "hobInduction", ["width"] = 590, ["depth"] = 520, ["height"] = 60,
     };
 
-    private static async Task<Guid> Add(HttpClient client, string path, JsonNode body)
+    internal static async Task<Guid> Add(HttpClient client, string path, JsonNode body)
     {
         var response = await client.PostAsJsonAsync(path, body, Stop);
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         return (Guid)(await response.Content.ReadFromJsonAsync<JsonNode>(Stop))!["id"]!;
     }
 
-    private static Task<HttpResponseMessage> PutNote(HttpClient client, string name, byte[] content) =>
+    internal static Task<HttpResponseMessage> PutNote(HttpClient client, string name, byte[] content) =>
         client.PutAsync($"notes/{name}?title=Made-up&section=notes", new ByteArrayContent(content), Stop);
 
-    private static async Task<Things> Furnish(Household home, Guid caller)
+    internal static async Task<Things> Furnish(Household home, Guid caller)
     {
         var room = await Add(home.Client, "rooms", Sample("room.json"));
         var option = await Add(home.Client, $"rooms/{room}/options", Sample("options.json")[0]!);
@@ -177,7 +177,7 @@ public partial class AccessTests(KitchenFactory factory) : IClassFixture<Kitchen
             foreach (var method in MethodsOf(endpoint))
             {
                 var path = Regex.Replace(PathOf(endpoint), @"\{[^}]+\}", Guid.NewGuid().ToString());
-                foreach (var other in new[] { factory.As(home.Owner), factory.As(Guid.NewGuid()) })
+                foreach (var other in new[] { factory.As(home.Owner), factory.As(Guid.NewGuid()), factory.Agent(admin, "kitchen:all") })
                 {
                     // Nothing is sent, so a 400 would show that the path is there.
                     var response = await other.SendAsync(new(new(method), path), Stop);
@@ -218,6 +218,27 @@ public partial class AccessTests(KitchenFactory factory) : IClassFixture<Kitchen
     }
 
     [Fact]
+    public async Task Some_paths_are_for_people_and_not_agents()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        await using var app = builder.Build();
+        app.Use((http, next) =>
+        {
+            var claims = new List<Claim> { new(Claims.Sub, Guid.NewGuid().ToString()) };
+            if (http.Request.Query.ContainsKey("agent")) claims.Add(new(Claims.AgentScope, "kitchen:all"));
+            http.User = new(new ClaimsIdentity(claims, "test"));
+            return next(http);
+        });
+        // The body is missing, so this also shows that an agent is refused before anything else is looked at.
+        app.MapPost("/people", (Product product) => product.Name).PeopleOnly();
+        await app.StartAsync(Stop);
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await app.GetTestClient().PostAsync("/people?agent", null, Stop)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await app.GetTestClient().PostAsync("/people", null, Stop)).StatusCode);
+    }
+
+    [Fact]
     public void A_group_path_that_does_not_say_who_may_use_it_stops_the_start()
     {
         var app = WebApplication.CreateBuilder().Build();
@@ -226,6 +247,17 @@ public partial class AccessTests(KitchenFactory factory) : IClassFixture<Kitchen
         app.CheckPaths();
         group.MapGet("/unsaid", () => "hello");
         Assert.Contains("unsaid", Assert.Throws<InvalidOperationException>(app.CheckPaths).Message);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_path_for_people_only_that_also_lets_agents_in_stops_the_start(bool inAGroup)
+    {
+        var app = WebApplication.CreateBuilder().Build();
+        if (inAGroup) app.MapGroupApi().MapGroup("").PeopleOnly().MapGet("/both", () => "hello").Needs(GroupRole.View).Agents(AgentScope.All);
+        else app.MapGet("/both", () => "hello").Agents(AgentScope.All).PeopleOnly();
+        Assert.Contains("both", Assert.Throws<InvalidOperationException>(app.CheckPaths).Message);
     }
 
     [Fact]

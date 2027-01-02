@@ -6,9 +6,9 @@ public static class Plans
     public static void MapPlans(this RouteGroupBuilder api)
     {
         var rooms = api.MapGroup("/rooms").WithTags("Rooms");
-        rooms.MapGet("/", (Guid group, Store store) => store.Rooms(group)).Needs(GroupRole.View);
+        rooms.MapGet("/", (Guid group, Store store) => store.Rooms(group)).Needs(GroupRole.View).Agents(AgentScope.View);
         rooms.MapGet("/{id:guid}", async (Guid group, Guid id, Store store) => Found(await store.Room(group, id)))
-            .Needs(GroupRole.View);
+            .Needs(GroupRole.View).Agents(AgentScope.View);
         rooms.MapPost("/", async (Guid group, Room room, Store store) =>
         {
             if (Invalid(Validation.Check(room)) is { } problem) return problem;
@@ -23,19 +23,22 @@ public static class Plans
 
         rooms.MapGet("/{roomId:guid}/options", async (Guid group, Guid roomId, Store store) =>
             await store.Room(group, roomId) is null ? Results.NotFound() : Results.Ok(await store.Options(group, roomId)))
-            .Needs(GroupRole.View);
-        rooms.MapPost("/{roomId:guid}/options", async (Guid group, Guid roomId, DesignOption option, Store store) =>
-            Invalid(Validation.Check(option)) ?? Created(group, await store.AddOption(group, roomId, option)))
-            .Needs(GroupRole.Edit);
+            .Needs(GroupRole.View).Agents(AgentScope.View);
+        rooms.MapPost("/{roomId:guid}/options", async (Guid group, Guid roomId, DesignOption option, HttpContext http, Store store) =>
+            Invalid(Validation.Check(option))
+            ?? (option.Locked == true && !http.Visitor().MayLock ? CannotLock() : Created(group, await store.AddOption(group, roomId, option))))
+            .Needs(GroupRole.Edit).Agents(AgentScope.Edit);
 
         var options = api.MapGroup("/options").WithTags("Options");
         options.MapGet("/{id:guid}", async (Guid group, Guid id, Store store) => Found(await store.Option(group, id)))
-            .Needs(GroupRole.View);
-        options.MapPut("/{id:guid}", async (Guid group, Guid id, DesignOption option, Store store) =>
+            .Needs(GroupRole.View).Agents(AgentScope.View);
+        options.MapPut("/{id:guid}", async (Guid group, Guid id, DesignOption option, HttpContext http, Store store) =>
         {
             if (Invalid(Validation.Check(option)) is { } problem) return problem;
-            return await store.ReplaceOption(group, id, option) is { } saved ? Results.Ok(saved) : await LockedOrMissing(group, id, store);
-        }).Produces<StoredOption>().Needs(GroupRole.Edit);
+            var mayLock = http.Visitor().MayLock;
+            if (await store.ReplaceOption(group, id, option, mayLock) is { } saved) return Results.Ok(saved);
+            return !mayLock && await store.NeedsLocking(group, id, option) ? CannotLock() : await LockedOrMissing(group, id, store);
+        }).Produces<StoredOption>().Needs(GroupRole.Edit).Agents(AgentScope.Edit);
         options.MapDelete("/{id:guid}", async (Guid group, Guid id, Store store) =>
             await store.DeleteOption(group, id) ? Results.NoContent() : await LockedOrMissing(group, id, store))
             .Needs(GroupRole.Edit);
@@ -44,15 +47,15 @@ public static class Plans
             if (await store.Option(group, id) is not { } original) return Results.NotFound();
             var copy = original.Option with { Name = request.Name, Locked = null };
             return Invalid(Validation.Check(copy)) ?? Created(group, await store.AddOption(group, original.RoomId, copy));
-        }).Needs(GroupRole.Edit);
+        }).Needs(GroupRole.Edit).Agents(AgentScope.Edit);
 
         var products = api.MapGroup("/products").WithTags("Products");
-        products.MapGet("/", (Guid group, Store store) => store.Products(group)).Needs(GroupRole.View);
+        products.MapGet("/", (Guid group, Store store) => store.Products(group)).Needs(GroupRole.View).Agents(AgentScope.View);
         products.MapPost("/", async (Guid group, Product product, Store store) =>
         {
             if (Invalid(Validation.Check(product)) is { } problem) return problem;
             return await store.AddProduct(group, product) is { } saved ? Results.Created((string?)null, saved) : Results.NotFound();
-        }).Produces<StoredProduct>(201).Needs(GroupRole.Edit);
+        }).Produces<StoredProduct>(201).Needs(GroupRole.Edit).Agents(AgentScope.Edit);
         products.MapPut("/{id:guid}", async (Guid group, Guid id, Product product, Store store) =>
             Invalid(Validation.Check(product)) ?? Found(await store.ReplaceProduct(group, id, product)))
             .Needs(GroupRole.Edit);
@@ -73,10 +76,12 @@ public static class Plans
             {
                 return Results.Problem(e.Message, statusCode: 502);
             }
-        }).Produces<ProductDetails>().Needs(GroupRole.Edit).RequireRateLimiting(Access.ReadingLinks);
+        }).Produces<ProductDetails>().Needs(GroupRole.Edit).Agents(AgentScope.Edit).RequireRateLimiting(Access.ReadingLinks);
     }
 
     private static IResult Found<T>(T? value) where T : class => value is null ? Results.NotFound() : Results.Ok(value);
+
+    private static IResult CannotLock() => Results.Problem("An agent can't lock or unlock a design.", statusCode: 403);
 
     private static async Task<IResult> LockedOrMissing(Guid group, Guid id, Store store) =>
         await store.Option(group, id) is { } option

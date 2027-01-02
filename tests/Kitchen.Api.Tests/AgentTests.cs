@@ -1,0 +1,619 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Security.Claims;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Tokens;
+using static Kitchen.Api.Tests.AccessTests;
+
+namespace Kitchen.Api.Tests;
+
+/// <summary>Scripts and AI agents that someone signed in, with the tokens that Keycloak would give them.</summary>
+public class AgentTests(KitchenFactory factory) : IClassFixture<KitchenFactory>
+{
+    private const string View = "kitchen:view";
+    private const string Edit = "kitchen:edit";
+    private const string All = "kitchen:all";
+
+    private const string NotForAgents = "An agent can't do this. Sign in on Kitchen's page instead.";
+    private const string NoLocking = "An agent can't lock or unlock a design.";
+
+    // Something that anyone signed in can read.
+    private const string SignedInOnly = "/openapi/v1.json";
+
+    private static CancellationToken Stop => TestContext.Current.CancellationToken;
+
+    private static JsonNode Design(string? name = null, bool? locked = null)
+    {
+        var design = Sample("options.json")[0]!;
+        if (name is not null) design["name"] = name;
+        if (locked is not null) design["locked"] = locked;
+        return design;
+    }
+
+    private static async Task<HttpStatusCode> Get(HttpClient client, string path) => (await client.GetAsync(path, Stop)).StatusCode;
+
+    private static async Task<HttpStatusCode> Put(HttpClient client, string path, JsonNode body) =>
+        (await client.PutAsJsonAsync(path, body, Stop)).StatusCode;
+
+    private static async Task<string?> Why(HttpResponseMessage response) =>
+        (string?)(await response.Content.ReadFromJsonAsync<JsonObject>(Stop))!["detail"];
+
+    private static async Task Refused(string why, Task<HttpResponseMessage> asked)
+    {
+        var response = await asked;
+        var request = $"{response.RequestMessage!.Method} {response.RequestMessage.RequestUri}";
+        Assert.Equal((request, HttpStatusCode.Forbidden, why), (request, response.StatusCode, await Why(response)));
+    }
+
+    private HttpClient AgentIn(Guid group, Guid person, string scope) => KitchenFactory.Inside(group, factory.Agent(person, scope));
+
+    private async Task<Guid> Join(Guid group, GroupRole role)
+    {
+        var person = Guid.NewGuid();
+        await factory.AddMember(group, person, role);
+        return person;
+    }
+
+    [Fact]
+    public async Task An_agent_reaches_its_persons_groups_only()
+    {
+        var (home, other, strangers) = (await factory.NewHousehold(), await factory.NewHousehold(), await factory.NewHousehold());
+        await factory.Run("insert into members (group_id, person_id, role) values ($1, $2, 'edit')", other.Group, home.Owner);
+        foreach (var (household, expected) in new[] { (home, HttpStatusCode.OK), (other, HttpStatusCode.OK), (strangers, HttpStatusCode.NotFound) })
+        {
+            var option = $"options/{(await Furnish(household, household.Owner)).Option}";
+            var agent = AgentIn(household.Group, home.Owner, Edit);
+            Assert.Equal(expected, await Get(agent, option));
+            Assert.Equal(expected, await Put(agent, option, Design("By an agent")));
+            Assert.Equal(expected == HttpStatusCode.OK ? "By an agent" : (string?)Design()["name"],
+                (string?)(await household.Client.GetFromJsonAsync<JsonObject>(option, Stop))!["option"]!["name"]);
+        }
+        // Whose group it is comes before what the agent may do.
+        Assert.Equal(HttpStatusCode.NotFound, (await AgentIn(strangers.Group, home.Owner, View).DeleteAsync("", Stop)).StatusCode);
+    }
+
+    public static IEnumerable<TheoryDataRow<string, string>> Paths() =>
+        GroupPaths().Select(row => new TheoryDataRow<string, string>(row.Data.Item1, row.Data.Item2));
+
+    // The least that an agent needs. What isn't about the group's plans, products or notes is never for agents, and what
+    // isn't here needs "kitchen:all".
+    private static readonly Dictionary<string, string> Least = new()
+    {
+        ["GET rooms"] = View, ["GET rooms/{id:guid}"] = View, ["GET rooms/{roomId:guid}/options"] = View, ["GET options/{id:guid}"] = View,
+        ["GET products"] = View,
+        ["POST rooms/{roomId:guid}/options"] = Edit, ["POST options/{id:guid}/copy"] = Edit, ["PUT options/{id:guid}"] = Edit,
+        ["POST products"] = Edit, ["POST products/read"] = Edit,
+    };
+
+    [Theory]
+    [MemberData(nameof(Paths), DisableDiscoveryEnumeration = true)]
+    public async Task Agents_get_what_their_scope_allows(string method, string path)
+    {
+        string[] order = [View, Edit, All];
+        var inside = path["/api/groups/{group:guid}".Length..].Trim('/');
+        var least = Regex.IsMatch(inside, "^(rooms|options|products|notes)(/|$)") ? Least.GetValueOrDefault($"{method} {inside}", All) : null;
+        foreach (var scope in order)
+        {
+            var home = await factory.NewHousehold();
+            var person = await Join(home.Group, GroupRole.Edit);
+            var things = await Furnish(home, person);
+            // Nothing is sent, so an agent is refused before what it sent is looked at.
+            var asked = factory.Agent(person, scope).SendAsync(new(new(method), Fill(path, things)), Stop);
+            if (least is null || Array.IndexOf(order, scope) < Array.IndexOf(order, least)) await Refused(NotForAgents, asked);
+            else
+            {
+                var status = (await asked).StatusCode;
+                Assert.True((int)status < 500 && status is not (HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.NotFound),
+                    $"{scope} gave {status}.");
+            }
+        }
+    }
+
+    [Fact]
+    public void Every_path_in_the_list_is_there()
+    {
+        var there = Paths().Select(row => $"{row.Data.Item1} {row.Data.Item2["/api/groups/{group:guid}".Length..].Trim('/')}").ToHashSet();
+        Assert.All(Least.Keys, path => Assert.Contains(path, there));
+    }
+
+    [Fact]
+    public void Outside_groups_agents_reach_only_these()
+    {
+        string[] open = ["/health", "/openapi/{documentName}.json", "/sign-in", "/sign-out", "/api/me"];
+        Assert.Equal(open.Order(), factory.Endpoints
+            .Where(endpoint => !IsInAGroup(endpoint) && !IsForAdmins(endpoint) && endpoint.Metadata.GetMetadata<PeopleOnlyPath>() is null)
+            .Select(PathOf).Order());
+    }
+
+    [Fact]
+    public async Task A_path_that_says_nothing_is_closed_to_agents()
+    {
+        var home = await factory.NewHousehold();
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddSingleton(factory.Services.GetRequiredService<AccountStore>());
+        await using var app = builder.Build();
+        app.Use((http, next) =>
+        {
+            http.User = new(new ClaimsIdentity(
+                [new(Claims.Sub, home.Owner.ToString()), new(Claims.AgentScope, http.Request.Query["scope"].ToString())], "test"));
+            return next(http);
+        });
+        app.MapGroupApi().MapGet("/new", () => "hello").Needs(GroupRole.View);
+        await app.StartAsync(Stop);
+
+        Task<HttpResponseMessage> Ask(string scope) => app.GetTestClient().GetAsync($"/api/groups/{home.Group}/new?scope={scope}", Stop);
+        foreach (var scope in new[] { View, Edit }) await Refused(NotForAgents, Ask(scope));
+        Assert.Equal(HttpStatusCode.OK, (await Ask(All)).StatusCode);
+    }
+
+    [Fact]
+    public async Task An_edit_agent_cannot_delete_or_reach_notes()
+    {
+        var home = await factory.NewHousehold();
+        var things = await Furnish(home, home.Owner);
+        string[] kept = [$"rooms/{things.Room}", $"options/{things.Option}", "products", "notes", $"notes/{things.Note}"];
+        async Task<string[]> Everything() => await Task.WhenAll(kept.Select(path => home.Client.GetStringAsync(path, Stop)));
+        var before = await Everything();
+
+        var agent = AgentIn(home.Group, home.Owner, $"{View} {Edit}");
+        foreach (var path in new[] { $"options/{things.Option}", $"rooms/{things.Room}", $"products/{things.Product}", $"notes/{things.Note}" })
+            await Refused(NotForAgents, agent.DeleteAsync(path, Stop));
+        await Refused(NotForAgents, agent.PutAsJsonAsync($"rooms/{things.Room}", Sample("room.json"), Stop));
+        await Refused(NotForAgents, agent.PutAsJsonAsync($"products/{things.Product}", Hob(), Stop));
+        await Refused(NotForAgents, PutNote(agent, things.Note, "Theirs"u8.ToArray()));
+        foreach (var path in new[] { "notes", $"notes/{things.Note}" }) await Refused(NotForAgents, agent.GetAsync(path, Stop));
+        Assert.Equal(before, await Everything());
+    }
+
+    [Fact]
+    public async Task An_edit_agent_cannot_lock_or_unlock()
+    {
+        var home = await factory.NewHousehold();
+        var things = await Furnish(home, home.Owner);
+        var (option, agent) = ($"options/{things.Option}", AgentIn(home.Group, home.Owner, Edit));
+        async Task<JsonNode> Saved() => (await home.Client.GetFromJsonAsync<JsonObject>(option, Stop))!["option"]!;
+
+        await Refused(NoLocking, agent.PutAsJsonAsync(option, Design(locked: true), Stop));
+        await Refused(NoLocking, agent.PutAsJsonAsync(option, Design("Changed", locked: true), Stop));
+        await Refused(NoLocking, agent.PostAsJsonAsync($"rooms/{things.Room}/options", Design(locked: true), Stop));
+        Assert.True(JsonNode.DeepEquals(Design(), await Saved()));
+        // "Not locked" can be said or left out.
+        Assert.Equal(HttpStatusCode.OK, await Put(agent, option, Design(locked: false)));
+        Assert.Equal(HttpStatusCode.OK, await Put(agent, option, Design()));
+        Assert.Equal(HttpStatusCode.Created, (await agent.PostAsJsonAsync($"rooms/{things.Room}/options", Design(locked: false), Stop)).StatusCode);
+
+        Assert.Equal(HttpStatusCode.OK, await Put(home.Client, option, Design(locked: true)));
+        foreach (var off in new[] { Design(), Design(locked: false) }) await Refused(NoLocking, agent.PutAsJsonAsync(option, off, Stop));
+        // Someone who can unlock couldn't save these either, so the lock is what they are told about.
+        foreach (var changed in new[] { Design("Changed"), Design("Changed", locked: true) })
+            Assert.Equal(HttpStatusCode.Conflict, await Put(agent, option, changed));
+        // Sending it back as it is changes nothing.
+        Assert.Equal(HttpStatusCode.OK, await Put(agent, option, Design(locked: true)));
+        Assert.True(JsonNode.DeepEquals(Design(locked: true), await Saved()));
+
+        var copied = await agent.PostAsJsonAsync($"{option}/copy", new JsonObject { ["name"] = "Copy" }, Stop);
+        Assert.Equal(HttpStatusCode.Created, copied.StatusCode);
+        Assert.Null((await copied.Content.ReadFromJsonAsync<JsonObject>(Stop))!["option"]!["locked"]);
+        Assert.Equal(HttpStatusCode.NotFound, await Put(agent, $"options/{Guid.NewGuid()}", Design()));
+    }
+
+    [Fact]
+    public async Task A_design_locked_while_an_agent_saves_it_stays_as_it_was()
+    {
+        var home = await factory.NewHousehold();
+        var id = (await Furnish(home, home.Owner)).Option;
+        var agent = AgentIn(home.Group, home.Owner, Edit);
+        var asked = await factory.AskDuring($$"""update options set document = document || '{"locked": true}' where id = '{{id}}'""",
+            () => agent.PutAsJsonAsync($"options/{id}", Design(), Stop));
+        Assert.Equal(HttpStatusCode.Forbidden, asked.StatusCode);
+        Assert.Equal(Design(locked: true).ToJsonString(),
+            (await home.Client.GetFromJsonAsync<JsonObject>($"options/{id}", Stop))!["option"]!.ToJsonString());
+    }
+
+    [Fact]
+    public async Task A_script_with_all_can_do_what_its_person_can()
+    {
+        var home = await factory.NewHousehold();
+        var things = await Furnish(home, home.Owner);
+        var (option, room) = ($"options/{things.Option}", $"rooms/{things.Room}");
+        var script = AgentIn(home.Group, await Join(home.Group, GroupRole.Edit), $"{View} {All} {Edit}");
+        var viewers = AgentIn(home.Group, await Join(home.Group, GroupRole.View), All);
+
+        const string onlyLook = "You can look at this kitchen, but not change it.";
+        Assert.Equal(HttpStatusCode.OK, await Get(viewers, $"notes/{things.Note}"));
+        await Refused(onlyLook, PutNote(viewers, things.Note, "Theirs"u8.ToArray()));
+        foreach (var path in new[] { option, room, $"products/{things.Product}", $"notes/{things.Note}" })
+            await Refused(onlyLook, viewers.DeleteAsync(path, Stop));
+
+        Assert.Equal(HttpStatusCode.OK, await Put(script, option, Design(locked: true)));
+        Assert.Equal(HttpStatusCode.Conflict, (await script.DeleteAsync(option, Stop)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, await Put(script, option, Design()));
+        Assert.Equal(HttpStatusCode.Created, (await script.PostAsJsonAsync($"{room}/options", Design(locked: true), Stop)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await PutNote(script, "new.md", "New"u8.ToArray())).StatusCode);
+        foreach (var path in new[] { option, $"products/{things.Product}", $"notes/{things.Note}", room })
+            Assert.Equal(HttpStatusCode.NoContent, (await script.DeleteAsync(path, Stop)).StatusCode);
+        // Not even everything its person can do in a group includes who is in it.
+        await Refused(NotForAgents, AgentIn(home.Group, home.Owner, All).DeleteAsync("", Stop));
+        await Refused(NotForAgents, viewers.DeleteAsync("", Stop));
+    }
+
+    [Fact]
+    public async Task An_agents_token_from_before_a_new_password_is_refused()
+    {
+        var home = await factory.NewHousehold();
+        var (_, admin) = await factory.NewAdmin();
+        HttpClient Issued(int seconds) => factory.WithToken(factory.Keycloak.AccessToken(home.Owner, Edit, token => token["iat"] = (long)token["iat"]! + seconds));
+        var (before, after) = (Issued(-1), Issued(2));
+        Assert.Equal(HttpStatusCode.OK, await Get(before, "/api/me"));
+        (await admin.PostAsync($"/api/admin/people/{home.Owner}/new-password", null, Stop)).EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.Unauthorized, await Get(before, "/api/me"));
+        Assert.Equal(HttpStatusCode.OK, await Get(after, "/api/me"));
+    }
+
+    [Theory]
+    [InlineData("0.9", HttpStatusCode.Unauthorized)]
+    [InlineData("0", HttpStatusCode.Unauthorized)]
+    [InlineData("-0.1", HttpStatusCode.OK)]
+    public async Task A_token_from_the_same_second_counts_as_before(string sessionsEndedAfter, HttpStatusCode expected)
+    {
+        var (home, issued) = (await factory.NewHousehold(), DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 5);
+        await factory.Run($"update people set sessions_from = to_timestamp({issued}) + interval '{sessionsEndedAfter} seconds' where id = $1", home.Owner);
+        var token = factory.Keycloak.AccessToken(home.Owner, Edit, token => token["iat"] = issued);
+        Assert.Equal(expected, await Get(factory.WithToken(token), "/api/me"));
+    }
+
+    [Fact]
+    public async Task An_agent_never_does_more_than_its_person()
+    {
+        var home = await factory.NewHousehold();
+        var option = $"options/{(await Furnish(home, home.Owner)).Option}";
+        var person = await Join(home.Group, GroupRole.Edit);
+        var agent = AgentIn(home.Group, person, Edit);
+        Assert.Equal(HttpStatusCode.OK, await Put(agent, option, Design()));
+
+        (await home.Client.PutAsJsonAsync($"members/{person}", new JsonObject { ["role"] = "view" }, Stop)).EnsureSuccessStatusCode();
+        await Refused("You can look at this kitchen, but not change it.", agent.PutAsJsonAsync(option, Design(), Stop));
+        Assert.Equal(HttpStatusCode.OK, await Get(agent, option));
+        // The agent's own limit is named first.
+        await Refused(NotForAgents, AgentIn(home.Group, person, View).PutAsJsonAsync(option, Design(), Stop));
+
+        (await home.Client.DeleteAsync($"members/{person}", Stop)).EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.NotFound, await Get(agent, option));
+        Assert.Equal(HttpStatusCode.OK, await Get(agent, "/api/me"));
+
+        var (_, admin) = await factory.NewAdmin();
+        foreach (var button in new[] { "deactivate", "reactivate" })
+        {
+            (await admin.PostAsync($"/api/admin/people/{person}/{button}", null, Stop)).EnsureSuccessStatusCode();
+            foreach (var path in new[] { option, "/api/me", SignedInOnly, "/no-such-path" })
+                Assert.Equal(HttpStatusCode.Unauthorized, await Get(agent, path));
+        }
+    }
+
+    [Fact]
+    public async Task An_agent_cannot_manage_people_or_invitations()
+    {
+        var (home, other) = (await factory.NewHousehold(), await factory.NewHousehold());
+        var things = await Furnish(home, home.Owner);
+        var paths = factory.Endpoints.Where(endpoint => endpoint.Metadata.GetMetadata<PeopleOnlyPath>() is not null).ToList();
+        foreach (var part in new[] { "/members", "/{group:guid}/invitations", "/api/invitations/accept" })
+            Assert.Contains(paths, endpoint => PathOf(endpoint).Contains(part));
+        Assert.Contains(paths, endpoint => PathOf(endpoint) == "/api/groups/{group:guid}");
+        foreach (var endpoint in paths)
+            foreach (var method in MethodsOf(endpoint))
+            {
+                var path = Fill(PathOf(endpoint), things);
+                foreach (var scope in new[] { View, All }) await Refused(NotForAgents, factory.Agent(home.Owner, scope).SendAsync(new(new(method), path), Stop));
+                // An agent of someone else isn't told that the group is here.
+                Assert.Equal(IsInAGroup(endpoint) ? HttpStatusCode.NotFound : HttpStatusCode.Forbidden,
+                    (await factory.Agent(other.Owner, All).SendAsync(new(new(method), path), Stop)).StatusCode);
+            }
+    }
+
+    [Fact]
+    public async Task An_admins_agent_is_no_admin()
+    {
+        var (id, client) = await factory.NewAdmin();
+        var agent = factory.WithToken(factory.Keycloak.AccessToken(id, All, token =>
+        {
+            token["roles"] = new JsonArray("kitchen-admin");
+            token["realm_access"] = new JsonObject { ["roles"] = new JsonArray("kitchen-admin") };
+            token["admin"] = "true";
+        }));
+        Assert.Equal(HttpStatusCode.OK, await Get(client, "/api/admin/people"));
+        var paths = factory.Endpoints.Where(IsForAdmins).ToList();
+        Assert.NotEmpty(paths);
+        foreach (var endpoint in paths)
+            foreach (var method in MethodsOf(endpoint))
+            {
+                var path = Regex.Replace(PathOf(endpoint), @"\{[^}]+\}", Guid.NewGuid().ToString());
+                Assert.Equal((path, HttpStatusCode.NotFound), (path, (await agent.SendAsync(new(new(method), path), Stop)).StatusCode));
+            }
+        Assert.False((bool)(await agent.GetFromJsonAsync<JsonObject>("/api/me", Stop))!["admin"]!);
+    }
+
+    /// <summary>Like a good token but for one thing.</summary>
+    private string Bad(string fault, Guid person)
+    {
+        string With(string name, JsonNode? value) => factory.Keycloak.AccessToken(person, Edit, token => token[name] = value);
+        string Without(string name) => factory.Keycloak.AccessToken(person, Edit, token => token.Remove(name));
+        JsonNode Ago(int seconds) => DateTimeOffset.UtcNow.ToUnixTimeSeconds() - seconds;
+        var good = factory.Keycloak.AccessToken(person, Edit);
+        return fault switch
+        {
+            "an ID token" => factory.Keycloak.AccessToken(person, Edit, token =>
+            {
+                token.Remove("scope");
+                (token["typ"], token["aud"]) = ("ID", "kitchen-agent");
+            }),
+            "an ID token made for Kitchen" => factory.Keycloak.AccessToken(person, Edit, token =>
+            {
+                token.Remove("scope");
+                (token["typ"], token["aud"]) = ("ID", new JsonArray("kitchen-agent", KeycloakStandIn.AgentAudience));
+            }),
+            "another client's" => factory.Keycloak.AccessToken(person, "openid profile email", token => (token["azp"], token["aud"]) = ("made-up-client", "account")),
+            "another audience" => With("aud", "https://kitchen.example.test"),
+            "no audience" => Without("aud"),
+            "another issuer" => With("iss", "https://keycloak.example.test/realms/other"),
+            "expired 10 minutes ago" => With("exp", Ago(600)),
+            "expired 70 seconds ago" => With("exp", Ago(70)),
+            "signed by another key" => factory.Keycloak.AccessToken(person, Edit, signedBy: KeycloakStandIn.NewKey()),
+            "signed by another key of the same name" => factory.Keycloak.AccessToken(person, Edit, signedBy: NewKeyNamedAs(good)),
+            "unsigned" => new JsonWebTokenHandler().CreateToken(Payload(good)),
+            "without its signature" => good[..(good.LastIndexOf('.') + 1)],
+            "changed after signing" => string.Join('.', good.Split('.')[0], Base64UrlEncoder.Encode(Payload(good).Replace(Edit, All)), good.Split('.')[2]),
+            "no kitchen scope" => With("scope", "openid kitchen:viewer KITCHEN:EDIT"),
+            "no scope" => Without("scope"),
+            "no person" => Without("sub"),
+            "someone who isn't a UUID" => With("sub", "someone"),
+            "no time of issue" => Without("iat"),
+            "not a token" => "something-else",
+            "nothing" => "",
+            "two" => $"{good}, Bearer {good}",
+            _ => throw new ArgumentOutOfRangeException(nameof(fault)),
+        };
+
+        static string Payload(string token) => Base64UrlEncoder.Decode(token.Split('.')[1]);
+
+        static RsaSecurityKey NewKeyNamedAs(string token)
+        {
+            var key = KeycloakStandIn.NewKey();
+            key.KeyId = new JsonWebToken(token).Kid;
+            return key;
+        }
+    }
+
+    private static async Task<HttpStatusCode> Send(HttpClient client, string path, string authorization)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Get, path);
+        Assert.True(request.Headers.TryAddWithoutValidation("Authorization", authorization));
+        return (await client.SendAsync(request, Stop)).StatusCode;
+    }
+
+    [Theory]
+    [InlineData("an ID token")]
+    [InlineData("an ID token made for Kitchen")]
+    [InlineData("another client's")]
+    [InlineData("another audience")]
+    [InlineData("no audience")]
+    [InlineData("another issuer")]
+    [InlineData("expired 10 minutes ago")]
+    [InlineData("expired 70 seconds ago")]
+    [InlineData("signed by another key")]
+    [InlineData("signed by another key of the same name")]
+    [InlineData("unsigned")]
+    [InlineData("without its signature")]
+    [InlineData("changed after signing")]
+    [InlineData("no kitchen scope")]
+    [InlineData("no scope")]
+    [InlineData("no person")]
+    [InlineData("someone who isn't a UUID")]
+    [InlineData("no time of issue")]
+    [InlineData("not a token")]
+    [InlineData("nothing")]
+    [InlineData("two")]
+    public async Task Bad_tokens_are_refused(string fault)
+    {
+        var home = await factory.NewHousehold();
+        var bad = Bad(fault, home.Owner);
+        foreach (var path in new[] { SignedInOnly, "/api/me", $"/api/groups/{home.Group}/rooms" })
+        {
+            Assert.Equal(HttpStatusCode.OK, await Send(factory.Nobody(), path, $"Bearer {factory.Keycloak.AccessToken(home.Owner, Edit)}"));
+            Assert.Equal(HttpStatusCode.Unauthorized, await Send(factory.Nobody(), path, $"Bearer {bad}"));
+        }
+    }
+
+    [Theory]
+    [InlineData("https://other.example.test", true)]
+    [InlineData("https://\u00e9.example.test", false)]
+    [InlineData("two\r\nlines", false)]
+    [InlineData("a \" quote", false)]
+    public async Task What_a_forged_token_says_cannot_break_the_answer(string issuer, bool repeated)
+    {
+        // The issuer is looked at before the signature, and the answer's header names it. The real server fails on a header
+        // that it can't send.
+        var forged = factory.Keycloak.AccessToken(Guid.NewGuid(), View, token => token["iss"] = issuer, KeycloakStandIn.NewKey());
+        var response = await factory.WithToken(forged).GetAsync("/api/me", Stop);
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        var header = Assert.Single(response.Headers.NonValidated["WWW-Authenticate"]);
+        Assert.StartsWith("Bearer error=\"invalid_token\"", header);
+        Assert.Equal(repeated, header.Contains(issuer));
+        Assert.DoesNotContain(header, letter => letter is < ' ' or > '~');
+    }
+
+    [Fact]
+    public async Task A_token_may_be_out_by_less_than_a_minute_and_be_for_others_too()
+    {
+        var token = factory.Keycloak.AccessToken(Guid.NewGuid(), $"openid {View} offline_access", token =>
+        {
+            token["exp"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 30;
+            token["aud"] = new JsonArray("account", KeycloakStandIn.AgentAudience);
+        });
+        Assert.Equal(HttpStatusCode.OK, await Get(factory.WithToken(token), SignedInOnly));
+        Assert.Equal(HttpStatusCode.OK, await Send(factory.Nobody(), SignedInOnly, $"bearer  {token} "));
+    }
+
+    [Fact]
+    public async Task A_bad_token_does_not_fall_back_to_the_cookie()
+    {
+        var home = await factory.NewHousehold();
+        Assert.Equal(HttpStatusCode.OK, await Get(home.Client, "rooms"));
+        foreach (var authorization in new[] { "Bearer", "Bearer something-else", "Basic bm9ib2R5", $"Bearer {Bad("expired 10 minutes ago", home.Owner)}" })
+            Assert.Equal((authorization, HttpStatusCode.Unauthorized), (authorization, await Send(home.Client, "rooms", authorization)));
+        // A good one is the agent's request, and no more than that.
+        Assert.Equal(HttpStatusCode.Forbidden, await Send(home.Client, "notes", $"Bearer {factory.Keycloak.AccessToken(home.Owner, Edit)}"));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("https://elsewhere.example.test")]
+    public async Task An_agent_needs_no_origin(string? origin)
+    {
+        var home = await factory.NewHousehold();
+        var option = $"options/{(await Furnish(home, home.Owner)).Option}";
+        var agent = AgentIn(home.Group, home.Owner, Edit);
+        if (origin is not null) agent.DefaultRequestHeaders.Add("Origin", origin);
+        Assert.Equal(HttpStatusCode.OK, await Put(agent, option, Design()));
+    }
+
+    [Fact]
+    public async Task An_agent_can_find_its_groups()
+    {
+        var (home, other) = (await factory.NewHousehold(), await factory.NewHousehold());
+        await factory.Run("update people set name = 'Jo Smith', email = 'jo@example.test' where id = $1", home.Owner);
+        await factory.Run("update groups set name = 'Another family' where id = $1", other.Group);
+        await factory.Run("insert into members (group_id, person_id, role) values ($1, $2, 'view')", other.Group, home.Owner);
+        var agent = factory.WithToken(factory.Keycloak.AccessToken(home.Owner, View, token => token["name"] = "From the token"));
+        var me = await agent.GetFromJsonAsync<JsonObject>("/api/me", Stop);
+        Assert.True(JsonNode.DeepEquals(new JsonObject
+        {
+            ["id"] = home.Owner.ToString(), ["name"] = "Jo Smith", ["email"] = "jo@example.test", ["admin"] = false,
+            ["groups"] = new JsonArray(
+                new JsonObject { ["id"] = other.Group.ToString(), ["name"] = "Another family", ["role"] = "view" },
+                new JsonObject { ["id"] = home.Group.ToString(), ["name"] = "Made-up family", ["role"] = "owner" }),
+        }, me), me!.ToJsonString());
+    }
+
+    [Fact]
+    public async Task An_agent_of_someone_unknown_belongs_to_nothing()
+    {
+        var (home, person) = (await factory.NewHousehold(), Guid.NewGuid());
+        var agent = AgentIn(home.Group, person, All);
+        var me = (await agent.GetFromJsonAsync<JsonObject>("/api/me", Stop))!;
+        Assert.Equal((person, 0), ((Guid)me["id"]!, me["groups"]!.AsArray().Count));
+        Assert.Equal(HttpStatusCode.NotFound, await Get(agent, "rooms"));
+        Assert.Empty(await factory.Read<Guid>("select id from people where id = $1", person));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(" ")]
+    [InlineData(null)]
+    public async Task Without_an_audience_no_token_gets_in(string? audience)
+    {
+        await using var api = new KitchenFactory();
+        if (audience is null) api.Settings.Remove("SignIn:AgentAudience");
+        else api.Settings["SignIn:AgentAudience"] = audience;
+        var home = await api.NewHousehold();
+        Assert.Equal(HttpStatusCode.OK, await Get(home.Client, "/api/me"));
+        foreach (var made in new JsonNode?[] { KeycloakStandIn.AgentAudience, audience })
+            Assert.Equal(HttpStatusCode.Unauthorized,
+                await Get(api.WithToken(api.Keycloak.AccessToken(home.Owner, All, token => token["aud"] = made?.DeepClone())), "/api/me"));
+    }
+
+    [Fact]
+    public async Task Reading_product_links_counts_an_agent_with_its_person()
+    {
+        var home = await factory.NewHousehold();
+        var agent = AgentIn(home.Group, home.Owner, Edit);
+        static async Task<HttpStatusCode> Read(HttpClient client) =>
+            (await client.PostAsJsonAsync("products/read", new JsonObject { ["text"] = "£59" }, Stop)).StatusCode;
+
+        for (var i = 0; i < 15; i++)
+            foreach (var client in new[] { home.Client, agent }) Assert.Equal(HttpStatusCode.OK, await Read(client));
+        foreach (var client in new[] { home.Client, agent }) Assert.Equal(HttpStatusCode.TooManyRequests, await Read(client));
+    }
+
+    [Fact]
+    public async Task Keycloaks_keys_come_from_the_metadata_address_and_can_change()
+    {
+        const string inside = "http://keycloak.test:8080/realms/kitchen";
+        var (key, away) = (KeycloakStandIn.NewKey(), true);
+        var network = new KeycloakNetwork
+        {
+            Answer = request => away ? throw new HttpRequestException("Connection refused") : new(HttpStatusCode.OK)
+            {
+                Content = JsonContent.Create<object>(request.RequestUri!.ToString() == $"{inside}/metadata"
+                    ? new { issuer = KeycloakStandIn.Realm, jwks_uri = $"{inside}/certs" }
+                    : new { keys = new[] { Public(key) } }),
+            },
+        };
+        await using var api = new KitchenFactory { AgentKeys = network, Settings = { ["SignIn:MetadataAddress"] = $"{inside}/metadata" } };
+        var person = Guid.NewGuid();
+        Task<HttpStatusCode> Ask() => Get(api.WithToken(api.Keycloak.AccessToken(person, View, signedBy: key)), SignedInOnly);
+
+        // Keycloak is away before its keys were ever read, and people who are signed in don't notice.
+        Assert.Equal(HttpStatusCode.Unauthorized, await Ask());
+        Assert.Equal(HttpStatusCode.OK, await Get(api.As(person), SignedInOnly));
+        away = false;
+        Assert.Equal(HttpStatusCode.OK, await Ask());
+        Assert.All(network.Sent, sent => Assert.StartsWith($"GET {inside}/", sent.Line));
+
+        // The first token with a new key has the keys read again, which may not wait for the answer.
+        key = KeycloakStandIn.NewKey();
+        await KitchenFactory.Until(async () => await Ask() == HttpStatusCode.OK);
+
+        // Once read, they are kept while Keycloak is away.
+        away = true;
+        Assert.Equal(HttpStatusCode.OK, await Ask());
+
+        static object Public(RsaSecurityKey key)
+        {
+            var numbers = key.Rsa.ExportParameters(includePrivateParameters: false);
+            return new { kty = "RSA", use = "sig", alg = "RS256", kid = key.KeyId, n = Base64UrlEncoder.Encode(numbers.Modulus), e = Base64UrlEncoder.Encode(numbers.Exponent) };
+        }
+    }
+
+    [Fact]
+    public async Task No_token_is_logged()
+    {
+        await using var api = new KitchenFactory();
+        await using var alone = new KitchenFactory { AgentKeys = new KeycloakNetwork { Answer = _ => throw new HttpRequestException("Connection refused") } };
+        var home = await api.NewHousehold();
+        var good = api.Keycloak.AccessToken(home.Owner, Edit);
+        string[] tokens =
+        [
+            good, api.Keycloak.AccessToken(home.Owner, Edit, token => token["aud"] = "https://other.example.test"),
+            api.Keycloak.AccessToken(home.Owner, Edit, token => token["exp"] = 1), api.Keycloak.AccessToken(home.Owner, Edit, signedBy: KeycloakStandIn.NewKey()),
+            api.Keycloak.AccessToken(home.Owner, "openid"), $"{good}x", "made-up.token-in.three-parts",
+        ];
+        foreach (var token in tokens)
+        {
+            await Get(api.WithToken(token), $"/api/groups/{home.Group}/rooms");
+            await api.WithToken(token).PostAsync($"/api/groups/{home.Group}/products", new StringContent("{", null, "application/json"), Stop);
+            Assert.Equal(HttpStatusCode.Unauthorized, await Get(alone.WithToken(token), "/api/me"));
+        }
+        Assert.NotEmpty(api.Logged);
+        var parts = tokens.SelectMany(token => token.Split('.')).Distinct().ToList();
+        Assert.All(api.Logged.Concat(alone.Logged), line => Assert.DoesNotContain(parts, line.Contains));
+    }
+
+    [Fact]
+    public async Task No_table_holds_keys()
+    {
+        // An empty one, because the database that the tests share may be older than this.
+        await using var database = await EmptyDatabase.Create();
+        await using var api = new KitchenFactory { Settings = { ["ConnectionStrings:Kitchen"] = database.Connection } };
+        var tables = await api.Read<string>("select table_name::text from information_schema.tables where table_schema = current_schema()");
+        Assert.Contains("people", tables);
+        // These seal the cookies.
+        Assert.Equal(["session_keys"], tables.Where(table => table.Contains("key")));
+    }
+}

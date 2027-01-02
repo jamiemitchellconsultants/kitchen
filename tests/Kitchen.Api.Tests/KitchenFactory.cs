@@ -4,8 +4,10 @@ using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -34,6 +36,7 @@ public class KitchenFactory : WebApplicationFactory<Program>
     {
         ["SignIn:Authority"] = KeycloakStandIn.Realm,
         ["SignIn:ClientSecret"] = "made-up-client-secret",
+        ["SignIn:AgentAudience"] = KeycloakStandIn.AgentAudience,
         // Never, unless a test asks for it.
         ["CleanUp:Every"] = Timeout.InfiniteTimeSpan.ToString(),
     };
@@ -45,7 +48,13 @@ public class KitchenFactory : WebApplicationFactory<Program>
     /// <summary>Used in place of the stand-in above. Set before the first request.</summary>
     public IKeycloak? OtherKeycloakAdmin { get; init; }
 
-    /// <summary>Set before the first request, to move the time.</summary>
+    /// <summary>
+    /// Answers when the API asks for the keys that agents' tokens are signed with. Set before the first request. Without
+    /// it, the API is given the stand-in's.
+    /// </summary>
+    public HttpMessageHandler? AgentKeys { get; init; }
+
+    /// <summary>Set before the first request, to move the time. Agents' tokens go by the real time.</summary>
     public TimeProvider? Clock { get; init; }
 
     /// <summary>Everything the API has logged, at the levels its own settings allow.</summary>
@@ -66,6 +75,11 @@ public class KitchenFactory : WebApplicationFactory<Program>
             {
                 options.Configuration = Keycloak.Metadata;
                 options.BackchannelHttpHandler = Keycloak;
+            });
+            services.Configure<JwtBearerOptions>(SignIn.Agent, options =>
+            {
+                if (AgentKeys is null) options.Configuration = Keycloak.Metadata;
+                else options.BackchannelHttpHandler = AgentKeys;
             });
         });
     }
@@ -114,6 +128,17 @@ public class KitchenFactory : WebApplicationFactory<Program>
         var admin = Guid.NewGuid();
         await AddPerson(admin);
         return (admin, As(admin, admin: true));
+    }
+
+    /// <summary>A script or AI agent that someone signed in, such as with the scope "kitchen:edit".</summary>
+    public HttpClient Agent(Guid person, string scope) => WithToken(Keycloak.AccessToken(person, scope));
+
+    /// <summary>Sends the token, and nothing that a browser would.</summary>
+    public HttpClient WithToken(string token)
+    {
+        var client = Nobody();
+        client.DefaultRequestHeaders.Add("Authorization", $"Bearer {token}");
+        return client;
     }
 
     public static HttpClient Inside(Guid group, HttpClient client)
@@ -217,7 +242,10 @@ public sealed class KeycloakStandIn : HttpMessageHandler
 {
     public const string Realm = "https://keycloak.example.test/realms/kitchen";
 
-    private readonly RsaSecurityKey key = new(RSA.Create(2048)) { KeyId = "made-up" };
+    /// <summary>The address that agents' tokens are made for.</summary>
+    public const string AgentAudience = "https://kitchen.example.test/mcp";
+
+    private readonly RsaSecurityKey key = NewKey();
     private readonly ConcurrentDictionary<string, (Dictionary<string, object> Person, string Challenge)> waiting = [];
 
     public KeycloakStandIn()
@@ -243,6 +271,24 @@ public sealed class KeycloakStandIn : HttpMessageHandler
 
     /// <summary>The ID token given out last.</summary>
     public string? IdToken { get; private set; }
+
+    public static RsaSecurityKey NewKey() => new(RSA.Create(2048)) { KeyId = Guid.NewGuid().ToString("n") };
+
+    /// <summary>
+    /// The token that Keycloak gives an agent, with what a real one holds. The last two change what is in it, and who
+    /// signed it.
+    /// </summary>
+    public string AccessToken(Guid person, string scope, Action<JsonObject>? change = null, SecurityKey? signedBy = null)
+    {
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var token = new JsonObject
+        {
+            ["exp"] = now + 300, ["iat"] = now, ["jti"] = Guid.NewGuid().ToString(), ["iss"] = Realm, ["aud"] = AgentAudience,
+            ["sub"] = person.ToString(), ["typ"] = "Bearer", ["azp"] = "kitchen-agent", ["sid"] = Guid.NewGuid().ToString(), ["scope"] = scope,
+        };
+        change?.Invoke(token);
+        return new JsonWebTokenHandler().CreateToken(token.ToJsonString(), new SigningCredentials(signedBy ?? key, SecurityAlgorithms.RsaSha256));
+    }
 
     /// <summary>Someone signs in at the address the API sent them to. Gives where Keycloak sends them next.</summary>
     public string Accept(Uri asked, Dictionary<string, object> person)
