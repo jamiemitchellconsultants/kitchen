@@ -146,7 +146,7 @@
     {
       "name": "kitchen:rooms",
       "protocol": "openid-connect",
-      "attributes": { "include.in.token.scope": "true", "display.on.consent.screen": "true", "consent.screen.text": "Add and correct your rooms" },
+      "attributes": { "include.in.token.scope": "true", "display.on.consent.screen": "true", "consent.screen.text": "Look at, add and correct your rooms" },
       "protocolMappers": [
         {
           "name": "kitchen audience",

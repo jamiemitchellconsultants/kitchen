@@ -139,12 +139,13 @@ These paths are all under `/api/groups/{group}`. While you are signed in,
 ## Scripts and agents
 
 A script or an AI agent sends a token from Keycloak, as `Authorization: Bearer …`. It acts for the person who signed in,
-in their groups, and never does more than they can. Three clients can ask for one:
+in their groups, and never does more than they can. Four clients can ask for one:
 
 | Client | For | Scopes |
 | --- | --- | --- |
 | `kitchen-agent` | An AI agent | `kitchen:view` to look at designs, products and notes, or `kitchen:edit` to change designs and add products, notes and photos too. It can't delete anything, lock a design or replace a note. |
 | `kitchen-scripts` | Your own scripts | `kitchen:all`, for everything in the table above |
+| `kitchen-scanner` | The iPhone app | `kitchen:rooms`, to look at rooms, add them and correct them, and nothing else |
 | `kitchen-sample` | `scripts/load-sample.sh`, and trying things on your own machine | `kitchen:all`, with a password and no browser |
 
 The quickest way to try the API is as one of the example people:
@@ -156,8 +157,8 @@ token=$(curl -fsS http://localhost:8081/realms/kitchen/protocol/openid-connect/t
 group=$(curl -fsS --header "Authorization: Bearer $token" http://localhost:8080/api/me | jq -r '.groups[0].id')
 ```
 
-The other two clients sign in through the browser. They use the authorization code flow with PKCE (`S256`), and come back to
-`http://localhost:<any port>/callback`. The addresses to use are in
+The others sign in through the browser. They use the authorization code flow with PKCE (`S256`). `kitchen-agent` and
+`kitchen-scripts` come back to `http://localhost:<any port>/callback`, and `kitchen-scanner` to the app. The addresses to use are in
 <http://localhost:8081/realms/kitchen/.well-known/openid-configuration>. A token lasts 5 minutes. Ask for the scope
 `offline_access` too, and the refresh token renews it for as long as it is used at least every 30 days.
 

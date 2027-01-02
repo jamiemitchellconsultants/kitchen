@@ -64,7 +64,8 @@ public static class Agents
     // Runs once the token is known to be Keycloak's, made for Kitchen and in time. Nothing else it says is kept.
     private static Task Recognise(TokenValidatedContext context)
     {
-        var scopes = context.Principal!.FindFirstValue("scope")?.Split(' ') ?? [];
+        // A list gives one claim for each.
+        var scopes = context.Principal!.FindAll("scope").SelectMany(claim => claim.Value.Split(' ')).ToList();
         var forRooms = scopes.Contains(AgentScopes.Rooms);
         var scope = forRooms ? AgentScopes.Rooms : scopes.Where(AgentScopes.Named.ContainsKey).MaxBy(name => AgentScopes.Named[name]);
         var issued = ((JsonWebToken)context.SecurityToken).IssuedAt;

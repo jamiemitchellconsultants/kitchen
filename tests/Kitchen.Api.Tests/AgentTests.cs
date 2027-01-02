@@ -197,6 +197,37 @@ public class AgentTests(KitchenFactory factory) : IClassFixture<KitchenFactory>
             Assert.Equal(HttpStatusCode.Unauthorized, await Get(AgentIn(home.Group, home.Owner, scope), path));
     }
 
+    /// <summary>A token may hold its scopes as a list in place of one text.</summary>
+    private HttpClient AgentWithAList(Guid group, Guid person, params string[] scopes) => KitchenFactory.Inside(group, factory.WithToken(
+        factory.Keycloak.AccessToken(person, "", token => token["scope"] = new JsonArray([.. scopes.Select(scope => (JsonNode)scope)]))));
+
+    [Theory]
+    [InlineData(Rooms, All)]
+    [InlineData(All, Rooms)]
+    [InlineData(Rooms, View)]
+    [InlineData(View, Rooms)]
+    [InlineData("openid", $"offline_access {Edit}", Rooms)]
+    public async Task A_list_cannot_hide_that_a_token_is_for_rooms_and_something_else(params string[] scopes)
+    {
+        var home = await factory.NewHousehold();
+        foreach (var path in new[] { "rooms", "/api/me", SignedInOnly })
+            Assert.Equal(HttpStatusCode.Unauthorized, await Get(AgentWithAList(home.Group, home.Owner, scopes), path));
+    }
+
+    [Theory]
+    [InlineData($"{Rooms} {Rooms}")]
+    [InlineData("KITCHEN:ALL kitchen:rooms Kitchen:Edit")]
+    public async Task Naming_rooms_twice_or_something_in_another_case_gives_rooms_only(string scope)
+    {
+        var home = await factory.NewHousehold();
+        // Keycloak's names have one spelling, so one in another case gives nothing.
+        foreach (var scanner in new[] { AgentIn(home.Group, home.Owner, scope), AgentWithAList(home.Group, home.Owner, scope.Split(' ')) })
+        {
+            Assert.Equal(HttpStatusCode.OK, await Get(scanner, "rooms"));
+            await Refused(NotForAgents, scanner.GetAsync("products", Stop));
+        }
+    }
+
     [Theory]
     [InlineData(null, false, false, true)]
     [InlineData(View, true, false, false)]

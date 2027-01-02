@@ -9,7 +9,8 @@ run and test it, and `docs/room-format.md` for the data format and its coordinat
 - The point is to generate options. Keep it easy to have several designs for a room and to compare them.
 - It serves several households, each in a private group. Every path under `/api/groups` says who may use it with
   `.Needs(...)`. Such a path is closed to agents with less than `kitchen:all` unless it also has `.Agents(...)`, and a path
-  for managing people needs `.PeopleOnly()`. The live site is deployed from a private repository: never name its address here.
+  for managing people needs `.PeopleOnly()`. Of these paths, the iPhone scanner reaches only
+  those with `.Scanner()`, which are for reading, adding and updating rooms. The live site is deployed from a private repository: never name its address here.
 - Lengths are whole millimetres everywhere. Convert at the edges, such as RoomPlan's metres.
 - Changes reach `main` through a pull request with passing CI.
 - Keep GitHub Actions short. The iPhone app is not built there, so when `ios/` changes, run
