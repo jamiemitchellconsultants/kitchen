@@ -26,6 +26,8 @@ type Waiting = Change & {
   /** The design that is on its way, and whether it arrived. */
   sent?: DesignOption
   sending?: Promise<boolean>
+  /** It is on its way in a request that the browser stops if the page closes. */
+  mayBeCut?: boolean
 }
 
 const sizeOf = (option: DesignOption) => new TextEncoder().encode(JSON.stringify(option)).length
@@ -86,11 +88,13 @@ export class Saving {
   }
 
   /** Saves a design by itself, without keeping it if that fails. */
-  async deliver({ api, roomId, id, option }: Change): Promise<StoredOption> {
+  async deliver(change: Change & Pick<Waiting, 'mayBeCut'>): Promise<StoredOption> {
+    const { api, roomId, id, option } = change
     const size = sizeOf(option)
     // Then the browser finishes sending it even if the page closes.
     const keepalive = this.#closingSize + size <= CLOSING_LIMIT
     if (keepalive) this.#closingSize += size
+    change.mayBeCut = !keepalive
     const sent = api.saveOption(id, option, keepalive)
     this.#onTheirWay.set(sent, roomId)
     try {
@@ -98,6 +102,7 @@ export class Saving {
     } finally {
       this.#onTheirWay.delete(sent)
       if (keepalive) this.#closingSize -= size
+      change.mayBeCut = false
     }
   }
 
@@ -192,7 +197,7 @@ export class Saving {
   wouldLose(): boolean {
     const changes = this.#of()
     // One behind another of the same design can't go until that arrives.
-    return changes.some(c => c.failed || (c.sending && c.sent !== c.option))
+    return changes.some(c => c.failed || c.mayBeCut || (c.sending && c.sent !== c.option))
       || changes.reduce((sum, c) => sum + sizeOf(c.option), 0) > CLOSING_LIMIT
   }
 

@@ -467,6 +467,23 @@ describe('closing the page', () => {
     expect(saves.map(s => s.keepalive)).toEqual([true, false])
   })
 
+  it('warns about one that the browser would cut off, until it arrives', async () => {
+    const arrive: (() => void)[] = []
+    refuse = () => new Promise(done => arrive.push(() => done(answer(200, {}))))
+    change('o1', 'a', { size: 40_000 })
+    change('o2', 'b', { size: 40_000 })
+    void saving.sendAll()
+    expect(saves.map(s => s.keepalive)).toEqual([true, false])
+    arrive[0]()
+    await later()
+    // By size alone, what is left would fit.
+    expect(saving.status.waiting).toBe(1)
+    expect(saving.wouldLose()).toBe(true)
+    arrive[1]()
+    await later()
+    expect(saving.wouldLose()).toBe(false)
+  })
+
   it('warns about a change that keeps failing', async () => {
     offline()
     change('o1', 'a')
