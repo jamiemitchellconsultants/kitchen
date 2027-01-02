@@ -3,6 +3,7 @@ import { AdminView } from './AdminView'
 import { accountApi, SignedOutError, SomeoneElseError, watchSession, type Look, type Me } from './api'
 import { catalogue, makePlacement } from './catalogue'
 import { figuresFor, findProblems, priceOf } from './checks'
+import { EndedNotice } from './EndedNotice'
 import { FinishesEditor, NameField, UnitEditor } from './Inspector'
 import { InvitePage } from './InvitePage'
 import { readKitchenFile } from './kitchenFile'
@@ -71,6 +72,7 @@ export function App() {
   const [invitation, setInvitation] = useState(takeInvitation)
   const [invitationState, setInvitationState] = useState(() => sessionStorage.getItem(INVITATION_STATE) as Look['state'] | null)
   const isInvitation = isInvitePage(window.location.pathname)
+  const hash = useHash()
   const isInvited = invitation !== null && mayStillWork(invitationState, !!me)
 
   const clear = useCallback((about: string) => setMessages(all => (all.some(m => m.about === about) ? all.filter(m => m.about !== about) : all)), [])
@@ -199,12 +201,7 @@ export function App() {
 
   return (
     <div className="app" inert={leaving}>
-      {me && ended && (
-        <div className="error" role="alert">
-          You've been signed out. Sign in again, then carry on here. Your last change is still on this page.
-          <a className="button" href="/sign-in" target="_blank">Sign in</a>
-        </div>
-      )}
+      {me && ended && <EndedNotice hash={hash} />}
       {messages.map(({ about, text }) => (
         <div key={about} className="error" role="alert">{text}<button onClick={() => clear(about)}>Dismiss</button></div>
       ))}

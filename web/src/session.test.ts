@@ -1,7 +1,10 @@
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import options from '../../samples/options.json'
 import room from '../../samples/room.json'
 import { accountApi, adminApi, kitchenApi, ServerError, SignedOutError, SomeoneElseError, watchSession, type KnownPerson, type Look, type Me, type Membership } from './api'
+import { EndedNotice } from './EndedNotice'
 import { readKitchenFile } from './kitchenFile'
 import type { DesignOption } from './model'
 import { addressOf, type Note } from './notes'
@@ -381,6 +384,11 @@ describe('a room in the address', () => {
     expect(pageInAddress(`#room/${g}/${r}`)).toEqual({ page: 'planner' })
     expect(signInAddress(`#room/${g}/${r}`)).toBe(`/sign-in?returnUrl=%2F%23room%2F${g}%2F${r}`)
   })
+
+  it.each([[`#room/${g}/${r}`, `/sign-in?returnUrl=%2F%23room%2F${g}%2F${r}`], ['', '/sign-in']])(
+    'goes along to the tab that someone signs in again on, for %j', (hash, address) => {
+      expect(renderToStaticMarkup(createElement(EndedNotice, { hash }))).toContain(`href="${address}"`)
+    })
 
   it('opens only if it is there, in a group of theirs', async () => {
     server.mockImplementation(async () => answer(200, [{ id: r, updatedAt: '', room }]))
