@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Claims;
 
 namespace Kitchen.Api;
@@ -11,13 +12,16 @@ public static class Claims
     public const string Email = "email";
     /// <summary>"true" for an admin.</summary>
     public const string Admin = "admin";
+    /// <summary>When they signed in to Kitchen. It stays the same for as long as the session lasts.</summary>
+    public const string SignedInAt = "signed_in_at";
     /// <summary>An access key has both of these, and a person has neither.</summary>
     public const string KeyRole = "key_role";
     public const string KeyGroup = "key_group";
 }
 
 /// <summary>Whoever is signed in, or whose access key this is.</summary>
-public record Visitor(Guid Person, string Name, string Email, bool Admin, GroupRole? KeyRole, Guid? KeyGroup)
+public record Visitor(
+    Guid Person, string Name, string Email, bool Admin, GroupRole? KeyRole, Guid? KeyGroup, DateTime? SignedInAt)
 {
     public bool IsKey => KeyRole is not null || KeyGroup is not null;
 }
@@ -84,13 +88,12 @@ public static class Access
     }
 
     /// <summary>
-    /// Treats someone deactivated as not signed in, whatever they ask for. It goes between authentication and
-    /// authorisation. It can't see a sign-in that an endpoint asks for by scheme, so never name one in a policy.
+    /// Treats someone deactivated, or whose session was ended, as not signed in, whatever they ask for. It goes between
+    /// authentication and authorisation. It can't see a sign-in that an endpoint asks for by scheme, so never name one in a policy.
     /// </summary>
     public static void UseDeactivation(this WebApplication app) => app.Use(async (http, next) =>
     {
-        if (http.IsSignedIn()
-            && !await http.RequestServices.GetRequiredService<AccountStore>().IsActive(http.Visitor().Person))
+        if (http.IsSignedIn() && !await http.IsStillSignedIn())
             http.User = new ClaimsPrincipal(new ClaimsIdentity());
         await next(http);
     });
@@ -103,7 +106,8 @@ public static class Access
             Guid.Parse(Claim(Claims.Sub) ?? throw new InvalidOperationException("Nobody is signed in.")),
             Claim(Claims.Name) ?? "", Claim(Claims.Email) ?? "", Claim(Claims.Admin) == "true",
             Claim(Claims.KeyRole) is { } role ? GroupRoles.Read(role) : null,
-            Claim(Claims.KeyGroup) is { } group ? Guid.Parse(group) : null);
+            Claim(Claims.KeyGroup) is { } group ? Guid.Parse(group) : null,
+            Claim(Claims.SignedInAt) is { } time ? DateTime.Parse(time, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind) : null);
     }
 
     /// <summary>What the visitor can do in the group they asked for. Only for paths in <see cref="MapGroupApi"/>.</summary>
@@ -116,7 +120,7 @@ public static class Access
     /// </summary>
     public static async Task<IResult> RefusalNow(this HttpContext http)
     {
-        if (!await http.RequestServices.GetRequiredService<AccountStore>().IsActive(http.Visitor().Person)) return Results.Unauthorized();
+        if (!await http.IsStillSignedIn()) return Results.Unauthorized();
         var needed = http.GetEndpoint()?.Metadata.GetMetadata<Needed>();
         return (needed is null ? null : await Refusal(http, needed.Role)) ?? Results.NotFound();
     }
@@ -124,6 +128,14 @@ public static class Access
     public static IResult NotTheOwner() => Results.Problem("Only the group's owner can do this.", statusCode: 403);
 
     public static bool IsSignedIn(this HttpContext http) => http.User.Identity is { IsAuthenticated: true };
+
+    private static Task<bool> IsStillSignedIn(this HttpContext http)
+    {
+        var visitor = http.Visitor();
+        // A key has no session. A session that doesn't say when it started counts as the oldest.
+        return http.RequestServices.GetRequiredService<AccountStore>()
+            .IsActive(visitor.Person, visitor.IsKey ? null : visitor.SignedInAt ?? DateTime.UnixEpoch);
+    }
 
     private static async Task<IResult?> Refusal(HttpContext http, GroupRole needed)
     {

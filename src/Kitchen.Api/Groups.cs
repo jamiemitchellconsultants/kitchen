@@ -38,12 +38,13 @@ public static class Groups
 
     public static IResult BadName() => Results.Problem("The group's name must be one line of 1 to 100 characters.", statusCode: 400);
 
-    private static IResult Answer(MemberChange change) => change switch
+    public static IResult Answer(MemberChange change) => change switch
     {
         MemberChange.Done => Results.NoContent(),
         MemberChange.NotAMember => Results.NotFound(),
         MemberChange.NotTheOwner => Access.NotTheOwner(),
         MemberChange.NeedsAnOwner => Results.Problem("The group needs an owner. Hand it to someone else first.", statusCode: 409),
+        MemberChange.OwnerIsActive => Results.Problem("Only a deactivated owner's group can be handed on.", statusCode: 409),
         MemberChange.CannotEdit => Results.Problem("Only someone who can edit can be handed the group.", statusCode: 409),
         _ => throw new ArgumentOutOfRangeException(nameof(change)),
     };

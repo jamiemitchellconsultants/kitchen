@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
+using Microsoft.Extensions.Time.Testing;
 using Npgsql;
 
 namespace Kitchen.Api.Tests;
@@ -46,8 +47,10 @@ public class SignInTests(KitchenFactory factory) : IClassFixture<KitchenFactory>
     private static string? SessionSet(HttpResponseMessage response) =>
         CookiesSet(response).SingleOrDefault(cookie => cookie.StartsWith($"{SignIn.Session}=", StringComparison.Ordinal));
 
-    private AuthenticationTicket Unseal(string cookie) =>
-        factory.Services.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(SignIn.Session)
+    private AuthenticationTicket Unseal(string cookie) => Unseal(factory, cookie);
+
+    private static AuthenticationTicket Unseal(KitchenFactory api, string cookie) =>
+        api.Services.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(SignIn.Session)
             .TicketDataFormat.Unprotect(cookie.Split('=', 2)[1].Split(';')[0])!;
 
     [Fact]
@@ -106,7 +109,7 @@ public class SignInTests(KitchenFactory factory) : IClassFixture<KitchenFactory>
         var session = Unseal(cookie);
         Assert.Equal("id_token", Assert.Single(session.Properties.GetTokens()).Name);
         Assert.Equal(TimeSpan.FromDays(14), session.Properties.ExpiresUtc - session.Properties.IssuedUtc);
-        Assert.Equal([Claims.Email, Claims.Name, Claims.Sub], session.Principal.Claims.Select(claim => claim.Type).Order());
+        Assert.Equal([Claims.Email, Claims.Name, Claims.SignedInAt, Claims.Sub], session.Principal.Claims.Select(claim => claim.Type).Order());
     }
 
     [Fact]
@@ -122,6 +125,35 @@ public class SignInTests(KitchenFactory factory) : IClassFixture<KitchenFactory>
         Assert.Null(await Renewed(TimeSpan.FromHours(1)));
         var renewed = Unseal((await Renewed(TimeSpan.FromDays(2)))!);
         Assert.InRange(renewed.Properties.ExpiresUtc!.Value, DateTimeOffset.UtcNow.AddDays(13.9), DateTimeOffset.UtcNow.AddDays(14.1));
+    }
+
+    [Fact]
+    public async Task Renewing_a_session_keeps_when_they_signed_in()
+    {
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var api = new KitchenFactory { Clock = clock };
+        var browser = api.Browser();
+        string SignedInAt(HttpResponseMessage response) => Unseal(api, SessionSet(response)!).Principal.FindFirst(Claims.SignedInAt)!.Value;
+
+        var first = SignedInAt(await api.SignInAs(browser, Guid.NewGuid()));
+        Assert.Equal(clock.GetUtcNow().UtcDateTime.ToString("O"), first);
+        clock.Advance(TimeSpan.FromDays(2));
+        Assert.Equal(first, SignedInAt(await browser.GetAsync("/api/me", Stop)));
+    }
+
+    [Fact]
+    public async Task Opening_the_page_counts_as_a_visit_at_most_once_an_hour()
+    {
+        var home = await factory.NewHousehold();
+        async Task<TimeSpan> Since(string ago)
+        {
+            await factory.Run($"update people set last_seen_at = now() - interval '{ago}' where id = $1", home.Owner);
+            Assert.Equal(HttpStatusCode.OK, (await home.Client.GetAsync("/api/me", Stop)).StatusCode);
+            return Assert.Single(await factory.Read<TimeSpan>("select now() - last_seen_at from people where id = $1", home.Owner));
+        }
+
+        Assert.InRange(await Since("59 minutes"), TimeSpan.FromMinutes(59), TimeSpan.FromMinutes(60));
+        Assert.InRange(await Since("61 minutes"), TimeSpan.Zero, TimeSpan.FromMinutes(1));
     }
 
     [Fact]

@@ -34,9 +34,13 @@ public class KitchenFactory : WebApplicationFactory<Program>
     {
         ["SignIn:Authority"] = KeycloakStandIn.Realm,
         ["SignIn:ClientSecret"] = "made-up-client-secret",
+        // Never, unless a test asks for it.
+        ["CleanUp:Every"] = Timeout.InfiniteTimeSpan.ToString(),
     };
 
     public KeycloakStandIn Keycloak { get; } = new();
+
+    public KeycloakAdminStandIn KeycloakAdmin { get; } = new();
 
     /// <summary>Set before the first request, to move the time.</summary>
     public TimeProvider? Clock { get; init; }
@@ -54,6 +58,7 @@ public class KitchenFactory : WebApplicationFactory<Program>
         builder.ConfigureTestServices(services =>
         {
             if (Clock is not null) services.AddSingleton(Clock);
+            services.AddSingleton<IKeycloak>(KeycloakAdmin);
             services.Configure<OpenIdConnectOptions>(SignIn.Keycloak, options =>
             {
                 options.Configuration = Keycloak.Metadata;
@@ -183,6 +188,14 @@ public class KitchenFactory : WebApplicationFactory<Program>
         return await asked;
     }
 
+    /// <summary>Waits for something that happens by itself, and fails if it takes more than 10 seconds.</summary>
+    public static async Task Until(Func<Task<bool>> done)
+    {
+        using var late = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        late.CancelAfter(TimeSpan.FromSeconds(10));
+        while (!await done()) await Task.Delay(5, late.Token);
+    }
+
     private static HttpClient OnThisSite(HttpClient client)
     {
         client.DefaultRequestHeaders.Add("Origin", client.BaseAddress!.GetLeftPart(UriPartial.Authority));
@@ -194,8 +207,10 @@ public class KitchenFactory : WebApplicationFactory<Program>
     {
         const string scheme = SignIn.Session;
         var cookie = Services.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(scheme);
+        var now = Services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
         var identity = new ClaimsIdentity(
-            [new(Claims.Sub, person.ToString()), new(Claims.Name, "Made-up person"), new(Claims.Email, $"{person:n}@example.test"), .. more], scheme);
+            [new(Claims.Sub, person.ToString()), new(Claims.Name, "Made-up person"), new(Claims.Email, $"{person:n}@example.test"),
+                new(Claims.SignedInAt, now.ToString("O")), .. more], scheme);
         var client = OnThisSite(Nobody());
         client.DefaultRequestHeaders.Add("Cookie",
             $"{cookie.Cookie.Name}={cookie.TicketDataFormat.Protect(new AuthenticationTicket(new ClaimsPrincipal(identity), properties, scheme))}");
@@ -236,6 +251,9 @@ public sealed class KeycloakStandIn : HttpMessageHandler
 
     public OpenIdConnectConfiguration Metadata { get; }
 
+    /// <summary>What happens once Keycloak has given out the tokens, and before the API has them.</summary>
+    public Func<Task>? Meanwhile { get; set; }
+
     /// <summary>Every code and token given out, none of which should be seen again.</summary>
     public ConcurrentQueue<string> Secrets { get; } = [];
 
@@ -268,9 +286,58 @@ public sealed class KeycloakStandIn : HttpMessageHandler
         });
         var (access, refresh) = ($"access-{Guid.NewGuid():n}", $"refresh-{Guid.NewGuid():n}");
         foreach (var secret in new[] { IdToken, access, refresh }) Secrets.Enqueue(secret);
+        if (Meanwhile is { } meanwhile) await meanwhile();
         return new(HttpStatusCode.OK)
         {
             Content = JsonContent.Create(new { id_token = IdToken, access_token = access, refresh_token = refresh, token_type = "Bearer", expires_in = 300 }),
         };
+    }
+}
+
+/// <summary>Does what Keycloak's admin API would, and keeps what it was asked for.</summary>
+public sealed class KeycloakAdminStandIn : IKeycloak
+{
+    /// <summary>Each request in order, such as "disable" and the person's id.</summary>
+    public ConcurrentQueue<(string What, Guid Person)> Asked { get; } = [];
+
+    /// <summary>Goes before each answer. It can wait, or throw as an absent Keycloak would.</summary>
+    public Func<string, Guid, Task> Before { get; set; } = (_, _) => Task.CompletedTask;
+
+    public List<KeycloakAccount> Everyone { get; } = [];
+    public HashSet<Guid> Admins { get; } = [];
+    public ConcurrentDictionary<Guid, string> Passwords { get; } = [];
+
+    public IEnumerable<string> AskedAbout(Guid person) => Asked.Where(asked => asked.Person == person).Select(asked => asked.What);
+
+    public void GoAway() => Before = (_, _) => throw new HttpRequestException("Connection refused");
+
+    public void ComeBack() => Before = (_, _) => Task.CompletedTask;
+
+    public Task Disable(Guid person) => Ask("disable", person);
+    public Task Enable(Guid person) => Ask("enable", person);
+    public Task Delete(Guid person) => Ask("delete", person);
+
+    public async Task SetTemporaryPassword(Guid person, string password)
+    {
+        await Ask("password", person);
+        Passwords[person] = password;
+    }
+
+    public async Task<List<KeycloakAccount>> Accounts()
+    {
+        await Ask("accounts", Guid.Empty);
+        return [.. Everyone];
+    }
+
+    public async Task<bool> IsAdmin(Guid person)
+    {
+        await Ask("is admin", person);
+        return Admins.Contains(person);
+    }
+
+    private Task Ask(string what, Guid person)
+    {
+        Asked.Enqueue((what, person));
+        return Before(what, person);
     }
 }

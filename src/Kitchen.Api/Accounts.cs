@@ -36,8 +36,22 @@ public record Member(Guid Id, string Name, string Email, GroupRole Role);
 
 public record GroupName(Guid Id, string Name);
 
+public record PersonName(Guid Id, string Name);
+
+/// <summary>
+/// Someone as an admin sees them, with how many groups they are in. While <paramref name="KeycloakPending"/> is true,
+/// Keycloak hasn't confirmed the last deactivation or reactivation, and the same button tries again.
+/// </summary>
+public record KnownPerson(Guid Id, string Name, string Email, int Groups, DateTime LastSeenAt, bool Deactivated, bool KeycloakPending);
+
+/// <summary>
+/// A group as an admin sees it, with nothing of what is in it but the size of its notes. Those who could be handed
+/// the group are there only while its owner is deactivated.
+/// </summary>
+public record KnownGroup(Guid Id, string Name, string? Owner, bool OwnerDeactivated, int People, long Bytes, IReadOnlyList<PersonName>? Editors);
+
 /// <summary>What came of changing a group, or someone in it.</summary>
-public enum MemberChange { Done, NotAMember, NotTheOwner, NeedsAnOwner, CannotEdit }
+public enum MemberChange { Done, NotAMember, NotTheOwner, NeedsAnOwner, CannotEdit, OwnerIsActive }
 
 /// <summary>A link that is waiting to be used. Without a role, it starts a group.</summary>
 public record Invitation(Guid Id, string Label, GroupRole? Role, DateTime ExpiresAt);

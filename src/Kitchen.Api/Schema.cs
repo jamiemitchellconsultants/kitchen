@@ -25,7 +25,10 @@ public static class Schema
             created_at timestamptz not null default now(),
             last_seen_at timestamptz not null default now(),
             deactivated_at timestamptz,
-            keycloak_disabled boolean not null default false);
+            -- Anyone who signed in at or before this has to sign in again.
+            sessions_from timestamptz,
+            -- Keycloak hasn't yet confirmed the last deactivation or reactivation.
+            keycloak_pending boolean not null default false);
         create table if not exists groups (
             id uuid primary key,
             name text not null,

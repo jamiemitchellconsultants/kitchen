@@ -4,7 +4,7 @@ using static Kitchen.Api.Database;
 namespace Kitchen.Api;
 
 /// <summary>Keeps people, and the groups they belong to.</summary>
-public sealed class AccountStore(NpgsqlDataSource db, InvitationStore invitations, KeyStore keys)
+public sealed class AccountStore(NpgsqlDataSource db, InvitationStore invitations, KeyStore keys, TimeProvider clock)
 {
     /// <summary>Returns null when the person is not in the group or is deactivated, or there is no such group.</summary>
     public async Task<GroupRole?> RoleOf(Guid group, Guid person)
@@ -18,14 +18,13 @@ public sealed class AccountStore(NpgsqlDataSource db, InvitationStore invitation
         return await command.ExecuteScalarAsync() is string role ? GroupRoles.Read(role) : null;
     }
 
-    /// <summary>False only for someone deactivated. Someone not known here yet is active, and belongs to nothing.</summary>
-    public async Task<bool> IsActive(Guid person)
-    {
-        await using var command = db.CreateCommand(
-            "select not exists (select from people where id = $1 and deactivated_at is not null)");
-        command.Parameters.Add(new() { Value = person });
-        return (bool)(await command.ExecuteScalarAsync())!;
-    }
+    /// <summary>
+    /// False for someone deactivated, and for a session that started before their sessions were ended. Someone not known
+    /// here yet is active, and belongs to nothing. Without <paramref name="signedInAt"/> there is no session to check.
+    /// </summary>
+    public async Task<bool> IsActive(Guid person, DateTime? signedInAt = null) => (await Read(db.CreateCommand("""
+        select not exists (select from people where id = $1 and (deactivated_at is not null or sessions_from >= $2::timestamptz))
+        """), row => row.GetBoolean(0), person, signedInAt)).Single();
 
     public async Task<List<Membership>> GroupsOf(Guid person)
     {
@@ -66,6 +65,10 @@ public sealed class AccountStore(NpgsqlDataSource db, InvitationStore invitation
         command.Parameters.Add(new() { Value = email });
         await command.ExecuteNonQueryAsync();
     }
+
+    /// <summary>Notes that someone is here. Once an hour is enough.</summary>
+    public Task Seen(Guid person) => Execute(db.CreateCommand(
+        "update people set last_seen_at = now() where id = $1 and last_seen_at < now() - interval '1 hour'"), person);
 
     public async Task<string?> NameOf(Guid group) =>
         (await Read(db.CreateCommand("select name from groups where id = $1"), row => row.GetString(0), group)).SingleOrDefault();
@@ -158,6 +161,107 @@ public sealed class AccountStore(NpgsqlDataSource db, InvitationStore invitation
             return MemberChange.Done;
         });
 
+    /// <summary>Everyone who has accepted an invitation, and the admins who have signed in. In the order they were added.</summary>
+    public Task<Page<KnownPerson>> People(Cursor? after) => ReadPage(db.CreateCommand($"""
+        {SelectPeople} where $1::timestamptz is null or (p.created_at, p.id) > ($1, $2::uuid)
+        order by p.created_at, p.id limit {PageSize + 1}
+        """), ReadPerson, after?.At, after?.Id);
+
+    public async Task<KnownPerson?> Person(Guid id) =>
+        (await Read(db.CreateCommand($"{SelectPeople} where p.id = $1"), ReadPerson, id)).SingleOrDefault();
+
+    public async Task<HashSet<Guid>> Known() => [.. await Read(db.CreateCommand("select id from people"), row => row.GetGuid(0))];
+
+    public async Task<bool> IsKnown(Guid person) =>
+        (await Read(db.CreateCommand("select from people where id = $1"), _ => true, person)).Count > 0;
+
+    /// <summary>
+    /// Deactivating ends someone's sessions, links and keys for good, and reactivating brings none of them back. Either
+    /// way Keycloak has still to be told. Returns false when there is no such person, or whoever asks is deactivated.
+    /// </summary>
+    public async Task<bool> SetActive(Guid person, Guid by, bool active)
+    {
+        await using var connection = await db.OpenConnectionAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+        // Both are locked, in the order of their ids, so that two admins who deactivate each other take turns.
+        var both = await Read(new("select id, deactivated_at is null from people where id in ($1, $2) order by id for no key update", connection),
+            row => (Id: row.GetGuid(0), Active: row.GetBoolean(1)), person, by);
+        if (!both.Contains((by, true)) || both.All(row => row.Id != person)) return false;
+        if (active)
+            await Execute(new("update people set deactivated_at = null, keycloak_pending = true where id = $1", connection), person);
+        else
+        {
+            await Execute(new("""
+                update people set deactivated_at = coalesce(deactivated_at, $2), sessions_from = $2, keycloak_pending = true where id = $1
+                """, connection), person, Now);
+            // Links go before keys, as when a group is deleted.
+            await invitations.CancelAll(connection, person, null);
+            await keys.DeleteAll(connection, person, null);
+        }
+        await transaction.CommitAsync();
+        return true;
+    }
+
+    /// <summary>
+    /// Says whether someone is deactivated to <paramref name="tell"/>, which passes it on to Keycloak, and then notes that
+    /// it did. Calls about one person take turns, and each says what is saved by then, so the last one is right whatever
+    /// order they came in.
+    /// </summary>
+    public async Task TellKeycloak(Guid person, Func<bool, Task> tell)
+    {
+        await using var connection = await db.OpenConnectionAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+        // Not the person's row, which would make their requests wait for Keycloak.
+        await Execute(new("select pg_advisory_xact_lock(hashtextextended($1, 0))", connection), person.ToString());
+        var deactivated = (await Read(new("select deactivated_at is not null from people where id = $1", connection),
+            row => row.GetBoolean(0), person)).Single();
+        await tell(deactivated);
+        await Execute(new("update people set keycloak_pending = false where id = $1 and (deactivated_at is not null) = $2", connection),
+            person, deactivated);
+        await transaction.CommitAsync();
+    }
+
+    /// <summary>Signs someone out everywhere, for good. Returns false when they are deactivated.</summary>
+    public async Task<bool> EndSessions(Guid person) => await Execute(
+        db.CreateCommand("update people set sessions_from = $2 where id = $1 and deactivated_at is null"), person, Now) > 0;
+
+    /// <summary>In the order they were started.</summary>
+    public Task<Page<KnownGroup>> Groups(Cursor? after) => ReadPage(db.CreateCommand($"""
+        select g.id, g.name, owner.name, owner.deactivated_at is not null,
+            (select count(*) from members where group_id = g.id)::int,
+            (select coalesce(sum(length(content)), 0) from notes where group_id = g.id)::bigint,
+            array(select p.id {Editors}), array(select p.name {Editors}), g.created_at, g.id
+        from groups g
+        left join members m on m.group_id = g.id and m.role = 'owner'
+        left join people owner on owner.id = m.person_id
+        where $1::timestamptz is null or (g.created_at, g.id) > ($1, $2::uuid)
+        order by g.created_at, g.id limit {PageSize + 1}
+        """), ReadGroup, after?.At, after?.Id);
+
+    /// <summary>
+    /// Hands on a deactivated owner's group to someone who can edit it, for an admin. Returns null when there is no such
+    /// group, or whoever asks is deactivated.
+    /// </summary>
+    public async Task<MemberChange?> HandOn(Guid group, Guid by, Guid person)
+    {
+        await using var connection = await db.OpenConnectionAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+        if (!await KeepRight(connection, by, null)) return null;
+        // Takes its turn with ChangeGroup.
+        if ((await Read(new("select from groups where id = $1 for no key update", connection), _ => true, group)).Count == 0) return null;
+        // The old owner goes first, because the database never lets a group have two.
+        if (await Execute(new("""
+            update members set role = 'edit' where group_id = $1 and role = 'owner'
+                and exists (select from people where id = person_id and deactivated_at is not null)
+            """, connection), group) == 0) return MemberChange.OwnerIsActive;
+        if (await Execute(new("""
+            update members set role = 'owner' where group_id = $1 and person_id = $2 and role = 'edit'
+                and exists (select from people where id = person_id and deactivated_at is null)
+            """, connection), group, person) == 0) return MemberChange.CannotEdit;
+        await transaction.CommitAsync();
+        return MemberChange.Done;
+    }
+
     /// <summary>
     /// Changes to a group and who is in it take turns, and each looks again at what both people can do, because the turn
     /// before may have changed it.
@@ -176,4 +280,29 @@ public sealed class AccountStore(NpgsqlDataSource db, InvitationStore invitation
         if (result == MemberChange.Done) await transaction.CommitAsync();
         return result;
     }
+
+    private const string SelectPeople = """
+        select p.id, p.name, p.email, (select count(*) from members where person_id = p.id)::int, p.last_seen_at,
+            p.deactivated_at is not null, p.keycloak_pending, p.created_at, p.id
+        from people p
+        """;
+
+    private static KnownPerson ReadPerson(NpgsqlDataReader row) => new(
+        row.GetGuid(0), row.GetString(1), row.GetString(2), row.GetInt32(3), row.GetDateTime(4), row.GetBoolean(5), row.GetBoolean(6));
+
+    // Those who could be handed the group g.
+    private const string Editors = """
+        from members e join people p on p.id = e.person_id
+        where e.group_id = g.id and e.role = 'edit' and p.deactivated_at is null order by p.name, p.id
+        """;
+
+    private static KnownGroup ReadGroup(NpgsqlDataReader row)
+    {
+        var (owner, ownerDeactivated) = (row.IsDBNull(2) ? null : row.GetString(2), row.GetBoolean(3));
+        var editors = row.GetFieldValue<Guid[]>(6).Zip(row.GetFieldValue<string[]>(7), (id, name) => new PersonName(id, name));
+        return new(row.GetGuid(0), row.GetString(1), owner, ownerDeactivated, row.GetInt32(4), row.GetInt64(5),
+            ownerDeactivated ? [.. editors] : null);
+    }
+
+    private DateTime Now => clock.GetUtcNow().UtcDateTime;
 }

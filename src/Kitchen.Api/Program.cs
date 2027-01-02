@@ -39,6 +39,8 @@ builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<AccountStore>();
 builder.Services.AddSingleton<InvitationStore>();
 builder.Services.AddSingleton<KeyStore>();
+builder.Services.AddSingleton<IKeycloak, Keycloak>();
+builder.Services.AddHostedService<CleanUp>();
 
 builder.Services.AddSingleton<PageFetcher>();
 
@@ -98,6 +100,7 @@ group.MapInvitations();
 group.MapKeys();
 
 var admin = app.MapAdminApi();
+admin.MapPeopleAndGroups();
 admin.MapHouseholdInvitations();
 
 app.CheckPaths();

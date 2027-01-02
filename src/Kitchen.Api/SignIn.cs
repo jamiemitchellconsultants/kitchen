@@ -28,7 +28,7 @@ public static class SignIn
 
     private const string SessionOrKey = "session-or-key";
     private const string IdToken = "id_token";
-    private const string AdminRole = "kitchen-admin";
+    internal const string AdminRole = "kitchen-admin";
 
     public static void AddSignIn(this WebApplicationBuilder builder)
     {
@@ -89,6 +89,7 @@ public static class SignIn
                 cookie.SameSite = SameSiteMode.Lax;
                 cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
             }
+            options.Events.OnAuthorizationCodeReceived = KeepTime;
             options.Events.OnTokenValidated = KeepIdToken;
             options.Events.OnTicketReceived = Recognise;
             options.Events.OnRemoteFailure = GoBack;
@@ -128,6 +129,7 @@ public static class SignIn
         app.MapGet("/api/me", async (HttpContext http, AccountStore accounts) =>
         {
             var visitor = http.Visitor();
+            await accounts.Seen(visitor.Person);
             return new Me(visitor.Person, visitor.Name, visitor.Email, visitor.Admin, await accounts.GroupsOf(visitor.Person));
         }).PeopleOnly().WithTags("Signing in");
     }
@@ -171,6 +173,15 @@ public static class SignIn
     /// <summary>The address the browser used. Behind a proxy, ASPNETCORE_FORWARDEDHEADERS_ENABLED must be true.</summary>
     private static string Site(this HttpRequest request) => $"{request.Scheme}://{request.Host}";
 
+    // The session counts from before Keycloak is asked for anything, so that ending someone's sessions while they sign in
+    // ends this one too.
+    private static Task KeepTime(AuthorizationCodeReceivedContext context)
+    {
+        var clock = context.HttpContext.RequestServices.GetRequiredService<TimeProvider>();
+        context.HttpContext.Items[Claims.SignedInAt] = clock.GetUtcNow().UtcDateTime.ToString("O");
+        return Task.CompletedTask;
+    }
+
     private static Task KeepIdToken(TokenValidatedContext context)
     {
         context.Properties!.StoreTokens([new() { Name = IdToken, Value = context.TokenEndpointResponse!.IdToken }]);
@@ -195,7 +206,8 @@ public static class SignIn
         var (name, email, admin) = (Claim(Claims.Name), Claim(Claims.Email), context.Principal!.HasClaim("roles", AdminRole));
         await accounts.SignedIn(person, name, email, admin);
 
-        List<Claim> claims = [new(Claims.Sub, person.ToString()), new(Claims.Name, name), new(Claims.Email, email)];
+        List<Claim> claims = [new(Claims.Sub, person.ToString()), new(Claims.Name, name), new(Claims.Email, email),
+            new(Claims.SignedInAt, (string)context.HttpContext.Items[Claims.SignedInAt]!)];
         if (admin) claims.Add(new(Claims.Admin, "true"));
         context.Principal = new(new ClaimsIdentity(claims, Session));
         context.Properties!.IsPersistent = true;
