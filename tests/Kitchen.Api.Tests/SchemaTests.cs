@@ -106,6 +106,40 @@ public class SchemaTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task The_oldest_databases_have_only_rooms_and_designs()
+    {
+        await Run("""
+            create table rooms (
+                id uuid primary key,
+                updated_at timestamptz not null default now(),
+                document jsonb not null);
+            create table options (
+                id uuid primary key,
+                room_id uuid not null references rooms(id) on delete cascade,
+                updated_at timestamptz not null default now(),
+                document jsonb not null);
+            create index options_room_id on options(room_id);
+            insert into rooms values ('00000000-0000-0000-0000-000000000001', '2026-02-01 10:00Z', '{"name": "Made up"}');
+            insert into options values
+                ('00000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000000001', '2026-02-02 10:00Z', '{"name": "One"}');
+            """);
+
+        await Schema.Apply(db);
+        await Schema.Apply(db);
+
+        var everything = await Everything();
+        Assert.Equal(2, everything.Count);
+        Assert.Contains("2026-02-02", everything[0]);
+        Assert.Contains("2026-02-01", everything[1]);
+        Assert.Equal(1L, await One("select count(*) from rooms join groups on groups.id = group_id where groups.name = 'My kitchen'"));
+        // What was missing is there now, and belongs to groups too.
+        await Run("""
+            insert into products (id, group_id, document) select gen_random_uuid(), id, '{}' from groups;
+            insert into notes (group_id, name, title, section, out_of_date, content) select id, 'plan.md', 'Plan', 'Notes', false, '' from groups;
+            """);
+    }
+
+    [Fact]
     public async Task Starting_again_changes_nothing()
     {
         await Run(OldSchema);
