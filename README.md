@@ -14,17 +14,39 @@ Scan a kitchen, then generate and compare design options for it.
 You need Docker Desktop. The sample loader also needs `jq`.
 
 ```bash
-echo "POSTGRES_PASSWORD=$(openssl rand -hex 16)" > .env   # first time only
+echo "POSTGRES_PASSWORD=$(openssl rand -hex 16)" > .env          # first time only
+echo "KITCHEN_CLIENT_SECRET=$(openssl rand -hex 16)" >> .env     # first time only
 docker compose up --build --detach
-./scripts/load-sample.sh                                  # a made-up room with two design options
+./scripts/load-sample.sh                                         # two made-up kitchens, each with two design options
 ```
 
-- Planner: <http://localhost:8080>
-- Rooms: <http://localhost:8080/api/rooms>
-- API description: <http://localhost:8080/openapi/v1.json>
+Open <http://localhost:8080> and sign in. These people are made up, and each has the password `example-kitchen`:
 
-The API has no sign-in, so it only accepts connections from your own machine. Your data stays in a
-Docker volume. `docker compose down` keeps it; `docker compose down --volumes` deletes it.
+| Sign in as | They can |
+| --- | --- |
+| `sam@example.test` | Change "Sam's kitchen", and use **Admin** |
+| `viv@example.test` | Look at "Sam's kitchen", but not change it |
+| `alex@example.test` | Change "Alex's kitchen", and see nothing of Sam's |
+
+Anyone can read that password here, so both Kitchen and its sign-in accept connections only from your own machine.
+Don't open them to your network. To put Kitchen on a server, give it a Keycloak realm of its own, without these people
+and without the client `kitchen-sample`.
+
+Your data stays in Docker volumes. `docker compose down` keeps it; `docker compose down --volumes` deletes it, accounts
+included. [dev/keycloak/kitchen-realm.json](dev/keycloak/kitchen-realm.json) is read only when there are no accounts yet.
+Rooms from before Kitchen had sign-in go to a group called "My kitchen", which Sam owns after signing in.
+
+## People and groups
+
+Everything belongs to a **group**, such as a household. Only the people in it can see its rooms, designs, products and
+notes. Each of them can **view**, can **edit**, or is the **owner**, who also decides what the others can do.
+
+- **People** invites someone to your group, to view or to edit. You get a link to send them. It works once, for 7 days.
+- **Admin** is for whoever runs the site. It invites a household, who then name a group of their own. It also
+  deactivates people and gives them new passwords.
+
+Whoever opens a link creates an account, or signs in with the one they have. An account without an invitation opens
+nothing, and is deleted after a day.
 
 ## Plan a kitchen
 
@@ -63,8 +85,11 @@ database with the rooms, so one backup covers both. The planner shows them but c
 one through the API, which takes Markdown, PNG, JPEG, PDF and JSON files of up to 20 MB:
 
 ```bash
-curl --upload-file hob.jpg "http://localhost:8080/api/notes/hob.jpg?title=The%20hob&section=photos"
+curl --upload-file hob.jpg --header "Authorization: Bearer $token" \
+  "http://localhost:8080/api/groups/$group/notes/hob.jpg?title=The%20hob&section=photos"
 ```
+
+[Scripts and agents](#scripts-and-agents) says where `$token` and `$group` come from.
 
 `section` is `notes`, `drawings`, `pictures`, `photos` or `baselines`. Add `&outOfDate=true` to mark one as old.
 A Markdown note can link to another by its name, such as `[The hob](hob.jpg)`.
@@ -75,36 +100,54 @@ A **room** is the measured space. A **design option** is one possible layout for
 any number of options, and copying an option gives you a variation to change without losing the
 original. [docs/room-format.md](docs/room-format.md) defines both.
 
+These paths are all under `/api/groups/{group}`. While you are signed in,
+<http://localhost:8080/openapi/v1.json> describes them, and the ones for people, invitations and admins.
+
 | Request | Does |
 | --- | --- |
-| `GET`, `POST /api/rooms` | List or add rooms |
-| `GET`, `PUT`, `DELETE /api/rooms/{id}` | Read, correct or delete a room and its options |
-| `GET`, `POST /api/rooms/{id}/options` | List or add options for a room |
-| `GET`, `PUT`, `DELETE /api/options/{id}` | Read, change or delete an option |
-| `POST /api/options/{id}/copy` | Copy an option under a new name |
-| `GET`, `POST /api/products` | List or add products |
-| `PUT`, `DELETE /api/products/{id}` | Change or remove a product |
-| `GET /api/notes` | List the notes, drawings and photos, without their content |
-| `GET`, `PUT`, `DELETE /api/notes/{name}` | Read, add or replace, or remove one |
-| `POST /api/products/read` | Read the details from a link to a product, or from a page's text, without saving |
+| `GET`, `POST /rooms` | List or add rooms |
+| `GET`, `PUT`, `DELETE /rooms/{id}` | Read, correct or delete a room and its options |
+| `GET`, `POST /rooms/{id}/options` | List or add options for a room |
+| `GET`, `PUT`, `DELETE /options/{id}` | Read, change or delete an option |
+| `POST /options/{id}/copy` | Copy an option under a new name |
+| `GET`, `POST /products` | List or add products |
+| `PUT`, `DELETE /products/{id}` | Change or remove a product |
+| `GET /notes` | List the notes, drawings and photos, without their content |
+| `GET`, `PUT`, `DELETE /notes/{name}` | Read, add or replace, or remove one |
+| `POST /products/read` | Read the details from a link to a product, or from a page's text, without saving |
+
+## Scripts and agents
+
+A script or an AI agent sends a token from Keycloak, as `Authorization: Bearer …`. It acts for the person who signed in,
+in their groups, and never does more than they can. Three clients can ask for one:
+
+| Client | For | Scopes |
+| --- | --- | --- |
+| `kitchen-agent` | An AI agent | `kitchen:view` to look at designs and products, or `kitchen:edit` to change them too. It can't delete anything, lock a design or reach notes. |
+| `kitchen-scripts` | Your own scripts | `kitchen:all`, for everything in the table above |
+| `kitchen-sample` | `scripts/load-sample.sh`, and trying things on your own machine | `kitchen:all`, with a password and no browser |
+
+The quickest way to try the API is as one of the example people:
+
+```bash
+token=$(curl -fsS http://localhost:8081/realms/kitchen/protocol/openid-connect/token \
+  --data grant_type=password --data client_id=kitchen-sample --data scope=kitchen:all \
+  --data username=sam@example.test --data password=example-kitchen | jq -r .access_token)
+curl -fsS --header "Authorization: Bearer $token" http://localhost:8080/api/me | jq .groups      # the ids of Sam's groups
+group=$(curl -fsS --header "Authorization: Bearer $token" http://localhost:8080/api/me | jq -r '.groups[0].id')
+```
+
+The other two clients sign in through the browser. They use the authorization code flow with PKCE (`S256`), and come back to
+`http://localhost:<any port>/callback`. The addresses to use are in
+<http://localhost:8081/realms/kitchen/.well-known/openid-configuration>. A token lasts 5 minutes. Ask for the scope
+`offline_access` too, and the refresh token renews it for as long as it is used at least every 30 days.
 
 ## Scan your kitchen
 
-You need a Mac with Xcode 16 or later, and an iPhone Pro with LiDAR running iOS 17 or later.
+You need a Mac with Xcode 16 or later, and an iPhone Pro with LiDAR running iOS 17 or later. The app can't sign in yet, so
+it can't send a scan to Kitchen. It shares a file instead, which you import.
 
-**1. Let the phone reach the API.** The API has no sign-in, so while this is on, anyone on your network
-can read and change your rooms. Only do it on your own Wi-Fi.
-
-```bash
-echo "KITCHEN_BIND=0.0.0.0" >> .env
-echo "KITCHEN_HOST=$(scutil --get LocalHostName).local" >> .env
-docker compose up --build --detach
-echo "Enter this in the app: http://$(scutil --get LocalHostName).local:8080"
-```
-
-To turn it off again, delete those two lines from `.env` and run `docker compose up --detach`.
-
-**2. Install the app.** Find your team ID under Membership at <https://developer.apple.com/account>, then:
+**1. Install the app.** Find your team ID under Membership at <https://developer.apple.com/account>, then:
 
 ```bash
 echo "DEVELOPMENT_TEAM = YOUR_TEAM_ID" > ios/Local.xcconfig   # git ignores this file
@@ -114,10 +157,10 @@ open ios/KitchenScanner.xcodeproj
 Connect the iPhone, choose it at the top of the Xcode window, and press Run. The phone may ask you to
 turn on Developer Mode first.
 
-**3. Scan, check and send.** Walk slowly round the room, then tap Done. Compare the measurements with a
-tape measure and correct any that are off. Enter the address from step 1 and send. If the scan comes
-out wrong, use **Share the raw scan** to keep the original, so that the conversion can be fixed without
-scanning again.
+**2. Scan, check and share.** Walk slowly round the room, then tap Done. Compare the measurements with a
+tape measure and correct any that are off. Use **Share the room file** to send it to your Mac, such as with AirDrop,
+then choose **Import** in the planner. If the scan comes out wrong, use **Share the raw scan** to keep the original,
+so that the conversion can be fixed without scanning again.
 
 The app joins the scanned walls into one closed outline. It turns curved walls into straight ones, and
 it can go wrong if the scan strays into another room, so stay inside the kitchen.

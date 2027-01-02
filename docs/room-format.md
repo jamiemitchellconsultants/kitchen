@@ -82,7 +82,7 @@ options, locked or not.
 
 ## Product
 
-Your list of real products is kept apart from rooms and options, at `/api/products`. Each has a `name`, a
+Your list of real products is kept apart from rooms and options, at `/api/groups/{group}/products`. Each has a `name`, a
 `kind` and `model` as above, and its own `width`, `depth` and `height`. `price` (in pounds), `url` and `image`
 are optional.
 
