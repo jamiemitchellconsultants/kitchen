@@ -28,16 +28,45 @@ has_account() {
 }
 no_account="Xcode on this Mac has no account for the team in ios/Local.xcconfig. Sign in under Accounts in Xcode's settings, and run this again."
 
-# Hides the team, the addresses and who the certificates belong to, because people paste errors.
+# The names of the teams that Xcode knows, and of whoever uses this Mac.
+team_names() {
+  defaults export com.apple.dt.Xcode - 2> /dev/null | plutil -extract IDEProvisioningTeamByIdentifier xml1 -o - - 2> /dev/null \
+    | sed -nE '/<key>teamName<\/key>/{n;s/.*<string>(.*)<\/string>.*/\1/p;}' \
+    | sed -e 's/&lt;/</g' -e 's/&gt;/>/g' -e 's/&amp;/\&/g' || true
+}
+
+# Hides the team, the addresses, and the names of people, teams and devices, because people paste errors. Only what an
+# upload says at its end names the site, on purpose: whoever uploads should see where the app sends rooms.
 hide() {
-  local line
+  local line name names me
+  names=$(team_names) me=$(id -F 2> /dev/null || true)
   while IFS= read -r line; do
+    while IFS= read -r name; do [ -z "$name" ] || line=${line//"$name"/(the team)}; done <<< "$names"
+    [ -z "$me" ] || line=${line//"$me"/(you)}
     line=${line//"$team"/(the team)}
     line=${line//"$realm"/(the realm)}
     line=${line//"$site"/(the site)}
     echo "$line"
-  done | sed -E -e 's/(Apple|iPhone|iOS) (Development|Distribution|Developer): [^",]*/\1 \2/g' -e 's/([Tt]eam) "[^"]*"/\1/g' \
+  done | sed -E -e 's/(Apple|iPhone|iOS) (Development|Distribution|Developer): [^",]*/\1 \2/g' \
+    -e 's/([Tt]eam|[Dd]evice|[Aa]ccount) ("[^"]*"|“.*”)/\1 (hidden)/g' \
+    -e "s/([Dd]evice|[Aa]ccount) ('.*'|‘.*’)([^[:alpha:]]|$)/\\1 (hidden)\\3/g" \
+    -e 's/Team [A-Z0-9][^[:space:]]*( (&|and|of|[A-Z0-9][^[:space:]]*|\(+[^)]*\)+))*/Team (hidden)/g' \
+    -e 's/\(hidden\) \(+[^)]*\)+/(hidden)/g' \
+    -e '/platform:/s/name:[^,}]*[^,} ]/name:(hidden)/g' -e 's/[0-9A-F]{8}-[0-9A-F]{16}|[0-9a-f]{40}/(hidden)/g' \
+    -e "s,/Users/[^/[:space:]\"':]+,/Users/(you),g" \
     -e 's/[^[:space:]"<(]+@[^[:space:]">)]+/(an account)/g'
+}
+
+# Whether the folder is as it is in Git, whatever Git is set to show. Xcode puts every file in ios/KitchenScanner into the
+# app, also those that Git ignores, such as a scan.
+is_committed() {
+  local found
+  found=$(git status --porcelain --untracked-files=all) && [ -z "$found" ]
+}
+has_strays() {
+  local found
+  found=$(git ls-files --others ios/KitchenScanner | grep -v '\.DS_Store$' || true)
+  [ -n "$found" ]
 }
 
 xcode() { # the log, and arguments for xcodebuild
@@ -55,7 +84,7 @@ xcode() { # the log, and arguments for xcodebuild
 }
 
 main() {
-  local dry_run='' destination=upload now build folder archive app
+  local dry_run='' destination=upload commit now build folder archive app
   local -a updates=(-allowProvisioningUpdates)
   case "$#${1:-}" in
     0) ;;
@@ -71,12 +100,12 @@ main() {
   [ -n "$realm" ] || stop "KITCHEN_REALM isn't set in ios/Local.xcconfig."
   has_account || stop "$no_account"
 
-  [ -z "$(git status --porcelain)" ] || stop "Something here isn't committed. Commit it or remove it first."
-  # Xcode puts every file in this folder into the app, also those that Git ignores, such as a scan.
-  [ -z "$(git ls-files --others ios/KitchenScanner | grep -v '\.DS_Store$')" ] || stop "A file in ios/KitchenScanner isn't in Git, and would go into the app. Remove it first."
+  commit=$(git rev-parse HEAD)
+  is_committed || stop "Something here isn't committed. Commit it or remove it first."
+  ! has_strays || stop "A file in ios/KitchenScanner isn't in Git, and would go into the app. Remove it first."
   if [ -z "$dry_run" ]; then
     git fetch --quiet origin main 2> /dev/null || stop "GitHub doesn't answer, so this can't tell whether you have the newest main."
-    [ "$(git rev-parse HEAD)" = "$(git rev-parse FETCH_HEAD)" ] || stop "This isn't the main that is on GitHub. Switch to main and pull first."
+    [ "$commit" = "$(git rev-parse FETCH_HEAD)" ] || stop "This isn't the main that is on GitHub. Switch to main and pull first."
   fi
 
   answers "https://$site/api/site" || stop "The site in ios/Local.xcconfig doesn't answer as it should at /api/site."
@@ -100,6 +129,14 @@ main() {
   [ "$(plutil -extract CFBundleVersion raw "$app/Info.plist")" = "$build" ] || stop "The app was built with another build number."
   [ "$(plutil -extract ApplicationProperties.Team raw "$archive/Info.plist" 2> /dev/null)" = "$team" ] \
     || stop "The app was signed for another team than the one in ios/Local.xcconfig."
+  # A line such as KITCHEN_SITE[config=Release] in the settings counts for Xcode, and not for setting().
+  if [ "$(plutil -extract KitchenSite raw "$app/Info.plist" 2> /dev/null)" != "$site" ] \
+    || [ "$(plutil -extract KitchenRealm raw "$app/Info.plist" 2> /dev/null)" != "$realm" ]; then
+    stop "The app was built for another site or realm than the ones that were checked. Look for a second line for them in ios/Local.xcconfig."
+  fi
+  if [ "$(git rev-parse HEAD)" != "$commit" ] || ! is_committed || has_strays; then
+    stop "Something here changed while the app was built, so it may not be what is on main. Nothing was uploaded. Run this again."
+  fi
 
   cat > "$folder/ExportOptions.plist" << END
 <?xml version="1.0" encoding="UTF-8"?>

@@ -23,7 +23,7 @@ lacks() { [[ "$2" != *"$3"* ]] || fail "$1: didn't expect '$3' in: $2"; }
 mkdir "$work/bin"
 export PATH="$work/bin:$PATH"
 
-# An app with everything in it: make-app <path> <build number>
+# An app with everything in it, for $BUILT_SITE and $BUILT_REALM or else those of the settings: make-app <path> <build number>
 cat > "$work/bin/make-app" << 'END'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -34,6 +34,8 @@ cat > "$1/Info.plist" << PLIST
 <key>CFBundleIdentifier</key><string>com.jamiemitchellconsultants.kitchenscanner</string>
 <key>CFBundleShortVersionString</key><string>1.0</string>
 <key>CFBundleVersion</key><string>$2</string>
+<key>KitchenSite</key><string>${BUILT_SITE-kitchen.example.test}</string>
+<key>KitchenRealm</key><string>${BUILT_REALM-auth.example.test/realms/kitchen}</string>
 <key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconName</key><string>AppIcon</string></dict></dict>
 <key>NSCameraUsageDescription</key><string>To scan.</string>
 <key>ITSAppUsesNonExemptEncryption</key><false/>
@@ -58,13 +60,17 @@ cat > "$work/bin/defaults" << 'END'
 echo '<plist version="1.0"><dict>'
 if [ "$TEAMS" != unknown ]; then
   echo '<key>IDEProvisioningTeamByIdentifier</key><dict><key>account</key><array>'
-  for team in $TEAMS; do echo "<dict><key>teamID</key><string>$team</string></dict>"; done
+  for team in $TEAMS; do echo "<dict><key>teamID</key><string>$team</string><key>teamName</key><string>jjm of $team &amp; co</string></dict>"; done
   echo '</array></dict>'
 fi
 echo '</dict></plist>'
 END
 
-# Makes an archive of an app, for $ARCHIVE_TEAM or else the team it was given. With $XCODE_SAYS it says that, and fails.
+# The name of whoever uses this Mac.
+printf '#!/usr/bin/env bash\necho "Sam Example"\n' > "$work/bin/id"
+
+# Makes an archive of an app, for $ARCHIVE_TEAM or else the team it was given. It does $MEANWHILE while it builds. With
+# $XCODE_SAYS it says that, and fails.
 cat > "$work/bin/xcodebuild" << 'END'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -83,6 +89,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 if [ "$action" = archive ]; then
+  eval "${MEANWHILE:-}"
   make-app "$archive/Products/Applications/KitchenScanner.app" "$build"
   echo "<plist version=\"1.0\"><dict><key>ApplicationProperties</key><dict><key>Team</key><string>${ARCHIVE_TEAM:-$team}</string></dict></dict></plist>" > "$archive/Info.plist"
 else
@@ -239,6 +246,61 @@ same 'another team' "$code" 1
 holds 'another team' "$said" 'another team'
 lacks 'another team' "$said" OTHER67890
 lacks 'another team' "$called" -exportArchive
+
+# What changes while it builds.
+
+git config status.showUntrackedFiles no
+echo new > notes.txt
+stops 'a new file, where Git is told not to show them' "isn't committed" --dry-run
+rm notes.txt
+changes() { # what it does meanwhile, and what undoes that
+  MEANWHILE=$1 run
+  same "meanwhile: $1" "$code" 1
+  holds "meanwhile: $1" "$said" 'changed while'
+  holds "meanwhile: $1" "$called" 'xcodebuild archive'
+  lacks "meanwhile: $1" "$called" -exportArchive
+  quiet "meanwhile: $1"
+  eval "$2"
+}
+changes 'echo change >> ios/KitchenScanner/App.swift' 'git checkout --quiet ios'
+changes 'echo new > notes.txt' 'rm notes.txt'
+changes 'echo "{}" > ios/KitchenScanner/mine.scan.json' 'rm ios/KitchenScanner/mine.scan.json'
+changes 'git commit --quiet --allow-empty -m meanwhile' 'git reset --quiet --hard HEAD~1'
+git config --unset status.showUntrackedFiles
+
+# An app for another site, such as from KITCHEN_SITE[config=Release] in the settings.
+
+for other in SITE REALM; do
+  for value in other.example.test ''; do
+    export "BUILT_$other=$value"
+    run
+    same "another $other" "$code" 1
+    holds "another $other" "$said" 'another site or realm'
+    lacks "another $other" "$called" -exportArchive
+    quiet "another $other"
+    unset "BUILT_$other"
+  done
+done
+
+# What it hides.
+
+hides() { # what Xcode says, and what is left of it
+  same 'hides' "$(team=$team site=kitchen.example.test realm=auth.example.test/realms/kitchen hide <<< "$1")" "$2"
+}
+hides "error: Device \"Sam's iPhone\" isn't registered." "error: Device (hidden) isn't registered."
+# shellcheck disable=SC1112
+hides 'error: Device “Sam’s iPhone” is locked.' 'error: Device (hidden) is locked.'
+hides "error: The device 'Sam's iPhone' (00008150-000A11112222401C) is offline." 'error: The device (hidden) is offline.'
+hides "{ platform:iOS, arch:arm64, id:00008150-000A11112222401C, name:Sam's iPhone }" '{ platform:iOS, arch:arm64, id:(hidden), name:(hidden) }'
+hides "error: Your account 'Sam O'Example' (sam@example.test) can't make profiles." "error: Your account (hidden) can't make profiles."
+hides 'error: Your account "Sam Other" has no access.' 'error: Your account (hidden) has no access.'
+hides "error: Team \"Example Ltd\" can't make profiles." "error: Team (hidden) can't make profiles."
+hides "error: Team Example & Sons Ltd (ZZZZZ99999) can't make profiles." "error: Team (hidden) can't make profiles."
+hides "error: jjm of $team & co has no agreement, says Sam Example." 'error: (the team) has no agreement, says (you).'
+hides 'error: /Users/sam.example/kitchen/ios/App.swift:3:1: no such module' 'error: /Users/(you)/kitchen/ios/App.swift:3:1: no such module'
+hides 'Certificate "Apple Distribution: Example Ltd (ZZZZZ99999)" is gone.' 'Certificate "Apple Distribution" is gone.'
+hides 'error: Signing for "KitchenScanner" requires a development team. Choose one.' 'error: Signing for "KitchenScanner" requires a development team. Choose one.'
+hides 'error: No profiles for it were found. The device support files are missing.' 'error: No profiles for it were found. The device support files are missing.'
 
 # The built app.
 
