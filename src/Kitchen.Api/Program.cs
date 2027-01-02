@@ -1,4 +1,3 @@
-using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
 using Kitchen.Api;
@@ -11,7 +10,7 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.ConfigureHttpJsonOptions(options =>
 {
     var json = options.SerializerOptions;
-    json.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase, allowIntegerValues: false));
+    json.Converters.Add(new EnumNames());
     json.NumberHandling = JsonNumberHandling.Strict;
     // A misspelt or missing field is an error, not a silent zero in someone's kitchen.
     json.UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow;
@@ -19,7 +18,7 @@ builder.Services.ConfigureHttpJsonOptions(options =>
     json.RespectRequiredConstructorParameters = true;
     json.RespectNullableAnnotations = true;
 });
-builder.Services.AddOpenApi();
+builder.Services.AddOpenApi(EnumNames.Describe);
 // Say which field of a request could not be read, in every environment.
 builder.Services.Configure<RouteHandlerOptions>(options => options.ThrowOnBadRequest = true);
 builder.Services.AddProblemDetails(options => options.CustomizeProblemDetails = context =>

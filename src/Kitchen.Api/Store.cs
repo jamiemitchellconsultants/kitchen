@@ -23,9 +23,15 @@ public sealed class Store(NpgsqlDataSource db, JsonSerializerOptions json)
     public Task<StoredRoom?> Room(Guid group, Guid id) =>
         One("select id, updated_at, document from rooms where group_id = $1 and id = $2", ReadRoom, Id(group), Id(id));
 
-    public async Task<StoredRoom> AddRoom(Guid group, Room room) =>
-        (await One("insert into rooms (group_id, id, document) values ($1, $2, $3) returning id, updated_at, document",
-            ReadRoom, Id(group), Id(Guid.CreateVersion7()), Document(room)))!;
+    // What is added to a group, or to a room, locks it. It then can't be deleted in between, and if it just was, nothing
+    // is added.
+
+    /// <summary>Returns null when there is no such group.</summary>
+    public Task<StoredRoom?> AddRoom(Guid group, Room room) =>
+        One("""
+            insert into rooms (group_id, id, document) select id, $2, $3 from groups where id = $1 for key share
+            returning id, updated_at, document
+            """, ReadRoom, Id(group), Id(Guid.CreateVersion7()), Document(room));
 
     public Task<StoredRoom?> ReplaceRoom(Guid group, Guid id, Room room) =>
         One("""
@@ -48,7 +54,7 @@ public sealed class Store(NpgsqlDataSource db, JsonSerializerOptions json)
     /// <summary>Returns null when the group has no such room.</summary>
     public Task<StoredOption?> AddOption(Guid group, Guid roomId, DesignOption option) =>
         One("""
-            insert into options (id, room_id, document) select $2, id, $4 from rooms where group_id = $1 and id = $3
+            insert into options (id, room_id, document) select $2, id, $4 from rooms where group_id = $1 and id = $3 for key share
             returning id, room_id, updated_at, document
             """, ReadOption, Id(group), Id(Guid.CreateVersion7()), Id(roomId), Document(option));
 
@@ -71,9 +77,12 @@ public sealed class Store(NpgsqlDataSource db, JsonSerializerOptions json)
     public Task<List<StoredProduct>> Products(Guid group) =>
         Query("select id, updated_at, document from products where group_id = $1 order by id desc", ReadProduct, Id(group));
 
-    public async Task<StoredProduct> AddProduct(Guid group, Product product) =>
-        (await One("insert into products (group_id, id, document) values ($1, $2, $3) returning id, updated_at, document",
-            ReadProduct, Id(group), Id(Guid.CreateVersion7()), Document(product)))!;
+    /// <summary>Returns null when there is no such group.</summary>
+    public Task<StoredProduct?> AddProduct(Guid group, Product product) =>
+        One("""
+            insert into products (group_id, id, document) select id, $2, $3 from groups where id = $1 for key share
+            returning id, updated_at, document
+            """, ReadProduct, Id(group), Id(Guid.CreateVersion7()), Document(product));
 
     public Task<StoredProduct?> ReplaceProduct(Guid group, Guid id, Product product) =>
         One("""
@@ -96,15 +105,15 @@ public sealed class Store(NpgsqlDataSource db, JsonSerializerOptions json)
         One("select content, updated_at from notes where group_id = $1 and name = $2",
             r => new NoteFile(r.GetFieldValue<byte[]>(0), r.GetDateTime(1)), Id(group), Text(name));
 
-    /// <summary>Returns null when the group's notes would come to more than the limit, in bytes.</summary>
+    /// <summary>Returns null when the group's notes would come to more than the limit, in bytes, or there is no such group.</summary>
     public async Task<StoredNote?> SaveNote(
         Guid group, string name, string title, NoteSection section, bool outOfDate, byte[] content, long limit)
     {
         await using var connection = await db.OpenConnectionAsync();
         await using var transaction = await connection.BeginTransactionAsync();
         // Notes sent together take turns, so that they can't each find room for only one. Rooms can still be saved.
-        await using var turn = Command(connection, "select from groups where id = $1 for no key update", Id(group));
-        await turn.ExecuteNonQueryAsync();
+        await using var turn = Command(connection, "select id from groups where id = $1 for no key update", Id(group));
+        if (await turn.ExecuteScalarAsync() is null) return null;
 
         await using var others = Command(connection,
             "select coalesce(sum(length(content)), 0) from notes where group_id = $1 and name <> $2", Id(group), Text(name));

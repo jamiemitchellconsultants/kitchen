@@ -110,6 +110,17 @@ public static class Access
     public static GroupRole Role(this HttpContext http) =>
         http.Items[typeof(GroupRole)] as GroupRole? ?? throw new InvalidOperationException("This path is not in a group.");
 
+    /// <summary>
+    /// Why a change was refused when it came to be made, after the visitor was let in. Someone may have changed what
+    /// they can do, or deleted the group, in between.
+    /// </summary>
+    public static async Task<IResult> RefusalNow(this HttpContext http)
+    {
+        if (!await http.RequestServices.GetRequiredService<AccountStore>().IsActive(http.Visitor().Person)) return Results.Unauthorized();
+        var needed = http.GetEndpoint()?.Metadata.GetMetadata<Needed>();
+        return (needed is null ? null : await Refusal(http, needed.Role)) ?? Results.NotFound();
+    }
+
     public static IResult NotTheOwner() => Results.Problem("Only the group's owner can do this.", statusCode: 403);
 
     private static bool IsSignedIn(this HttpContext http) => http.User.Identity is { IsAuthenticated: true };

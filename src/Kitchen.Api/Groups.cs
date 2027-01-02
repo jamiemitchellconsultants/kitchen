@@ -13,13 +13,14 @@ public static class Groups
         people.MapGet("/", async (Guid group, HttpContext http, AccountStore accounts) =>
             await accounts.NameOf(group) is { } name ? Results.Ok(new Membership(group, name, http.Role())) : Results.NotFound())
             .Produces<Membership>().Needs(GroupRole.View);
-        people.MapPut("/", async (Guid group, GroupChange change, HttpContext http, AccountStore accounts) =>
+        people.MapPut("/", async (Guid group, GroupChange asked, HttpContext http, AccountStore accounts) =>
         {
-            if (OneLine(change.Name) is not { Length: > 0 } name) return BadName();
-            return await accounts.Rename(group, name) ? Results.Ok(new Membership(group, name, http.Role())) : Results.NotFound();
+            if (OneLine(asked.Name) is not { Length: > 0 } name) return BadName();
+            var change = await accounts.Rename(group, http.Visitor().Person, name);
+            return change == MemberChange.Done ? Results.Ok(new Membership(group, name, http.Role())) : Answer(change);
         }).Produces<Membership>().Needs(GroupRole.Owner);
         people.MapDelete("/", async (Guid group, HttpContext http, AccountStore accounts) =>
-            await accounts.DeleteGroup(group, http.Visitor().Person) ? Results.NoContent() : Access.NotTheOwner())
+            await accounts.DeleteGroup(group, http.Visitor().Person) ? Results.NoContent() : await http.RefusalNow())
             .Needs(GroupRole.Owner);
 
         var members = people.MapGroup("/members");

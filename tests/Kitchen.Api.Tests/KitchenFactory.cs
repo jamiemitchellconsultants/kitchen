@@ -148,6 +148,24 @@ public class KitchenFactory : WebApplicationFactory<Program>
         await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
     }
 
+    /// <summary>
+    /// Makes a change and saves it only once the request is waiting for it, or has answered. That is how things go when
+    /// the request starts first and the change is saved first.
+    /// </summary>
+    public async Task<HttpResponseMessage> AskDuring(string change, Func<Task<HttpResponseMessage>> ask)
+    {
+        var stop = TestContext.Current.CancellationToken;
+        await using var connection = await Services.GetRequiredService<NpgsqlDataSource>().OpenConnectionAsync(stop);
+        await using var transaction = await connection.BeginTransactionAsync(stop);
+        await using (var command = new NpgsqlCommand(change, connection)) await command.ExecuteNonQueryAsync(stop);
+        var asked = ask();
+        while (!asked.IsCompleted
+            && !(await Read<bool>("select exists (select from pg_stat_activity where $1 = any(pg_blocking_pids(pid)))", connection.ProcessID)).Single())
+            await Task.Delay(5, stop);
+        await transaction.CommitAsync(stop);
+        return await asked;
+    }
+
     private static HttpClient OnThisSite(HttpClient client)
     {
         client.DefaultRequestHeaders.Add("Origin", client.BaseAddress!.GetLeftPart(UriPartial.Authority));

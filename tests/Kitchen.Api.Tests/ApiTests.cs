@@ -82,6 +82,9 @@ public class ApiTests(KitchenFactory factory) : IClassFixture<KitchenFactory>, I
     [InlineData("\"ceilingHeight\": 2400", "\"ceilingHeight\": 2.4", "ceilingHeight")]
     [InlineData("\"ceilingHeight\": 2400", "\"cielingHeight\": 2400", "cielingHeight")]
     [InlineData("\"kind\": \"window\"", "\"kind\": \"hatch\"", "kind")]
+    [InlineData("\"kind\": \"window\"", "\"kind\": \"door, window\"", "kind")]
+    [InlineData("\"kind\": \"window\"", "\"kind\": \"1\"", "kind")]
+    [InlineData("\"source\": \"sample\"", "\"source\": \"measured, scanned\"", "source")]
     [InlineData("\"services\": [", "\"services\": [ null,", "services")]
     public async Task Bad_rooms_are_refused_naming_the_field(string good, string bad, string field)
     {
@@ -91,6 +94,14 @@ public class ApiTests(KitchenFactory factory) : IClassFixture<KitchenFactory>, I
             new StringContent(json.Replace(good, bad), Encoding.UTF8, "application/json"), Stop);
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Contains(field, await response.Content.ReadAsStringAsync(Stop));
+    }
+
+    [Fact]
+    public async Task The_API_description_lists_the_names_that_can_be_used()
+    {
+        var schemas = (await api.GetFromJsonAsync<JsonObject>("/openapi/v1.json", Stop))!["components"]!["schemas"]!;
+        Assert.Equal("""{"enum":["view","edit","owner"]}""", schemas["GroupRole"]!.ToJsonString());
+        Assert.Equal("""{"enum":["left","right","both",null]}""", schemas["Placement"]!["properties"]!["hinge"]!.ToJsonString());
     }
 
     [Theory]

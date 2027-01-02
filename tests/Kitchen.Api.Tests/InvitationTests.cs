@@ -235,6 +235,82 @@ public class InvitationTests(KitchenFactory factory) : IClassFixture<KitchenFact
         Assert.Empty(await Waiting(home.Client));
     }
 
+    [Theory]
+    [InlineData("lowered")]
+    [InlineData("removed")]
+    [InlineData("left")]
+    public async Task Losing_the_right_to_invite_cancels_links_for_good(string how)
+    {
+        var (home, other, maker) = (await factory.NewHousehold(), await factory.NewHousehold(), Guid.NewGuid());
+        await factory.AddMember(home.Group, maker, GroupRole.Edit);
+        await factory.Run("insert into members (group_id, person_id, role) values ($1, $2, 'edit')", other.Group, maker);
+        HttpClient Maker(Guid group) => KitchenFactory.Inside(group, factory.As(maker));
+        var (lost, used) = (await Token(Maker(home.Group), "view"), await Token(Maker(home.Group), "view"));
+        var (elsewhere, owners) = (await Token(Maker(other.Group), "view"), await Token(home.Client, "view"));
+        await Accepted(factory.As(Guid.NewGuid()), used);
+
+        var member = $"members/{maker}";
+        var answer = how switch
+        {
+            "lowered" => await home.Client.PutAsJsonAsync(member, new JsonObject { ["role"] = "view" }, Stop),
+            "removed" => await home.Client.DeleteAsync(member, Stop),
+            _ => await Maker(home.Group).DeleteAsync(member, Stop),
+        };
+        Assert.Equal(HttpStatusCode.NoContent, answer.StatusCode);
+        await factory.Run("""
+            insert into members (group_id, person_id, role) values ($1, $2, 'edit')
+            on conflict (group_id, person_id) do update set role = 'edit'
+            """, home.Group, maker);
+
+        await Says("cancelled", lost);
+        await Refused(HttpStatusCode.Conflict, Cancelled, Accept(factory.As(Guid.NewGuid()), lost));
+        await Says("used", used);
+        foreach (var token in new[] { elsewhere, owners }) Assert.Equal("open", (string)(await Look(factory, token))["state"]!);
+    }
+
+    [Theory]
+    [InlineData("update members set role = 'view' where person_id = '{0}'", HttpStatusCode.Forbidden)]
+    [InlineData("delete from members where person_id = '{0}'", HttpStatusCode.NotFound)]
+    [InlineData("update people set deactivated_at = now() where id = '{0}'", HttpStatusCode.Unauthorized)]
+    public async Task Inviting_while_losing_the_right_to_makes_no_link(string change, HttpStatusCode answer)
+    {
+        var (home, maker) = (await factory.NewHousehold(), Guid.NewGuid());
+        await factory.AddMember(home.Group, maker, GroupRole.Edit);
+        var client = KitchenFactory.Inside(home.Group, factory.As(maker));
+        var asked = await factory.AskDuring(string.Format(change, maker),
+            () => client.PostAsJsonAsync("invitations", new JsonObject { ["role"] = "view" }, Stop));
+        Assert.Equal(answer, asked.StatusCode);
+        Assert.Empty(await factory.Read<Guid>("select id from invitations where created_by = $1", maker));
+    }
+
+    [Fact]
+    public async Task A_link_made_just_before_someone_is_removed_is_cancelled_too()
+    {
+        var (home, maker) = (await factory.NewHousehold(), Guid.NewGuid());
+        await factory.AddMember(home.Group, maker, GroupRole.Edit);
+        var removed = await factory.AskDuring($"""
+            select from members where person_id = '{maker}' for share;
+            insert into invitations (id, token_hash, label, group_id, role, created_by, expires_at)
+                values (gen_random_uuid(), sha256('{maker}'), '', '{home.Group}', 'view', '{maker}', now() + interval '7 days');
+            """, () => home.Client.DeleteAsync($"members/{maker}", Stop));
+        Assert.Equal(HttpStatusCode.NoContent, removed.StatusCode);
+        Assert.Equal([true], await factory.Read<bool>("select cancelled_at is not null from invitations where created_by = $1", maker));
+    }
+
+    [Fact]
+    public async Task Cancelling_looks_again_at_who_is_asking()
+    {
+        var (home, editor) = (await factory.NewHousehold(), Guid.NewGuid());
+        await factory.AddMember(home.Group, editor, GroupRole.Edit);
+        var link = await Invite(home.Client, "view");
+        var client = KitchenFactory.Inside(home.Group, factory.As(editor));
+        var asked = await factory.AskDuring(
+            $"select from invitations where id = '{link["id"]}' for update; update members set role = 'view' where person_id = '{editor}'",
+            () => client.DeleteAsync($"invitations/{link["id"]}", Stop));
+        Assert.Equal(HttpStatusCode.Forbidden, asked.StatusCode);
+        Assert.Equal("open", (string)(await Look(factory, (string)link["token"]!))["state"]!);
+    }
+
     [Fact]
     public async Task A_link_to_start_a_group_stops_when_its_maker_is_deactivated()
     {
@@ -275,7 +351,7 @@ public class InvitationTests(KitchenFactory factory) : IClassFixture<KitchenFact
                 (await viewer.PostAsJsonAsync("invitations", new JsonObject { ["role"] = role }, Stop)).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await viewer.GetAsync("invitations", Stop)).StatusCode);
 
-        JsonObject[] bad = [new() { ["role"] = "owner" }, [], new() { ["role"] = "view", ["label"] = new string('x', 101) }];
+        JsonObject[] bad = [new() { ["role"] = "owner" }, new() { ["role"] = "edit, owner" }, [], new() { ["role"] = "view", ["label"] = new string('x', 101) }];
         foreach (var asked in bad)
             Assert.Equal(HttpStatusCode.BadRequest, (await home.Client.PostAsJsonAsync("invitations", asked, Stop)).StatusCode);
         Assert.Empty(await Waiting(home.Client));

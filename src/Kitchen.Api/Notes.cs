@@ -38,7 +38,7 @@ public static partial class Notes
         }).Needs(GroupRole.View);
         notes.MapPut("/{name}", async (
             Guid group, string name, string title, string section, bool? outOfDate,
-            HttpRequest request, Store store, IConfiguration settings) =>
+            HttpRequest request, Store store, AccountStore accounts, IConfiguration settings) =>
         {
             if (!GoodName().IsMatch(name))
                 return Refused("The name must be lower case letters, digits, - and _, ending in .md, .png, .jpg, .pdf or .json.");
@@ -51,8 +51,8 @@ public static partial class Notes
             var content = new byte[size];
             await request.Body.ReadExactlyAsync(content, request.HttpContext.RequestAborted);
             var limit = settings.GetValue("Limits:NotesPerGroup", MaxGroupSize);
-            return await store.SaveNote(group, name, title.Trim(), where, outOfDate ?? false, content, limit) is { } saved
-                ? Results.Ok(saved)
+            return await store.SaveNote(group, name, title.Trim(), where, outOfDate ?? false, content, limit) is { } saved ? Results.Ok(saved)
+                : await accounts.NameOf(group) is null ? Results.NotFound()
                 : Results.Problem("This group's notes and photos are full. Delete some first.", statusCode: 413);
         }).Produces<StoredNote>().Needs(GroupRole.Edit);
         notes.MapDelete("/{name}", async (Guid group, string name, Store store) =>

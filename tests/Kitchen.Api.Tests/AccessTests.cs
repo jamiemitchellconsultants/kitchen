@@ -196,10 +196,11 @@ public partial class AccessTests(KitchenFactory factory) : IClassFixture<Kitchen
         var things = await Furnish(home, home.Owner);
         var ours = factory.WithKey(home.Owner, home.Group, GroupRole.Edit);
         var theirs = factory.WithKey(other.Owner, other.Group, GroupRole.Edit);
-        string[] words = ["/members", "/invitations"];
-        var paths = factory.Endpoints.Where(endpoint => !IsForAdmins(endpoint)
-            && (words.Any(PathOf(endpoint).Contains) || PathOf(endpoint) == "/api/groups/{group:guid}")).ToList();
-        Assert.Equal(11, paths.Count);
+        string[] starts = ["/api/groups/{group:guid}", "/api/groups/{group:guid}/members", "/api/groups/{group:guid}/invitations", "/api/invitations/"];
+        bool StartsWith(RouteEndpoint endpoint, string start) =>
+            start == starts[0] ? PathOf(endpoint) == start : PathOf(endpoint).StartsWith(start, StringComparison.Ordinal);
+        Assert.All(starts, start => Assert.Contains(factory.Endpoints, endpoint => StartsWith(endpoint, start)));
+        var paths = factory.Endpoints.Where(endpoint => starts.Any(start => StartsWith(endpoint, start)));
         foreach (var endpoint in paths)
             foreach (var method in MethodsOf(endpoint))
             {
@@ -338,6 +339,30 @@ public partial class AccessTests(KitchenFactory factory) : IClassFixture<Kitchen
             Assert.True(response.StatusCode == HttpStatusCode.NotFound,
                 $"{response.RequestMessage!.Method} {response.RequestMessage.RequestUri} gave {response.StatusCode}.");
         }
+    }
+
+    [Theory]
+    [InlineData("rooms")]
+    [InlineData("rooms/{0}/options")]
+    [InlineData("options/{1}/copy")]
+    [InlineData("products")]
+    [InlineData("notes")]
+    [InlineData("invitations")]
+    public async Task Adding_to_a_group_as_it_is_deleted_finds_nothing(string path)
+    {
+        var home = await factory.NewHousehold();
+        var things = await Furnish(home, home.Owner);
+        var asked = await factory.AskDuring($"delete from groups where id = '{home.Group}'", () => path == "notes"
+            ? PutNote(home.Client, "new.md", "New"u8.ToArray())
+            : home.Client.PostAsJsonAsync(string.Format(path, things.Room, things.Option), path switch
+            {
+                "rooms" => Sample("room.json"),
+                "rooms/{0}/options" => Sample("options.json")[0]!,
+                "options/{1}/copy" => new JsonObject { ["name"] = "Copy" },
+                "products" => Hob(),
+                _ => new JsonObject { ["role"] = "view" },
+            }, Stop));
+        Assert.Equal(HttpStatusCode.NotFound, asked.StatusCode);
     }
 
     [Fact]

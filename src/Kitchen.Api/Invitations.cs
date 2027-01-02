@@ -24,7 +24,7 @@ public static class Invitations
                 ? Results.Problem("You can invite someone to view or to edit, but not to own the group.", statusCode: 400)
                 : await Invite(group, asked.Role, asked.Label, http, store))
             .Produces<NewInvitation>(201).Needs(GroupRole.Edit);
-        invitations.MapDelete("/{id:guid}", (Guid group, Guid id, InvitationStore store) => Cancel(group, id, store))
+        invitations.MapDelete("/{id:guid}", (Guid group, Guid id, HttpContext http, InvitationStore store) => Cancel(group, id, http, store))
             .Needs(GroupRole.Edit);
     }
 
@@ -35,7 +35,7 @@ public static class Invitations
         invitations.MapGet("/", (Cursor? after, InvitationStore store) => store.Invitations(null, after));
         invitations.MapPost("/", (InviteHouseholdRequest asked, HttpContext http, InvitationStore store) =>
             Invite(null, null, asked.Label, http, store)).Produces<NewInvitation>(201);
-        invitations.MapDelete("/{id:guid}", (Guid id, InvitationStore store) => Cancel(null, id, store));
+        invitations.MapDelete("/{id:guid}", (Guid id, HttpContext http, InvitationStore store) => Cancel(null, id, http, store));
     }
 
     /// <summary>What someone who was sent a link does with it.</summary>
@@ -63,15 +63,19 @@ public static class Invitations
         static IResult Dead(string why) => Results.Problem(why, statusCode: 409);
     }
 
-    private static async Task<IResult> Invite(Guid? group, GroupRole? role, string? label, HttpContext http, InvitationStore store) =>
-        Groups.OneLine(label ?? "") is { } line
-            ? Results.Created((string?)null, await store.Invite(group, role, line, http.Visitor().Person))
-            : Results.Problem("The label must be one line of up to 100 characters.", statusCode: 400);
+    private static async Task<IResult> Invite(Guid? group, GroupRole? role, string? label, HttpContext http, InvitationStore store)
+    {
+        if (Groups.OneLine(label ?? "") is not { } line)
+            return Results.Problem("The label must be one line of up to 100 characters.", statusCode: 400);
+        return await store.Invite(group, role, line, http.Visitor().Person) is { } made
+            ? Results.Created((string?)null, made)
+            : await http.RefusalNow();
+    }
 
-    private static async Task<IResult> Cancel(Guid? group, Guid id, InvitationStore store) =>
-        await store.CancelInvitation(group, id) switch
+    private static async Task<IResult> Cancel(Guid? group, Guid id, HttpContext http, InvitationStore store) =>
+        await store.CancelInvitation(group, id, http.Visitor().Person) switch
         {
-            null => Results.NotFound(),
+            null => await http.RefusalNow(),
             true => Results.NoContent(),
             false => Results.Problem("This link has already been used.", statusCode: 409),
         };

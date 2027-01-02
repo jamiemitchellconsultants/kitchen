@@ -67,6 +67,20 @@ public class GroupTests(KitchenFactory factory) : IClassFixture<KitchenFactory>
     }
 
     [Fact]
+    public async Task Renaming_looks_again_at_who_is_asking()
+    {
+        var home = await factory.NewHousehold();
+        var (editor, _) = await Join(home.Group, GroupRole.Edit);
+        var asked = await factory.AskDuring($"""
+            select from groups where id = '{home.Group}' for no key update;
+            update members set role = 'edit' where person_id = '{home.Owner}';
+            update members set role = 'owner' where person_id = '{editor}';
+            """, () => home.Client.PutAsJsonAsync("", new JsonObject { ["name"] = "Smith family" }, Stop));
+        Assert.Equal(HttpStatusCode.Forbidden, asked.StatusCode);
+        Assert.Equal("Made-up family", (string)(await Get(home.Client, ""))["name"]!);
+    }
+
+    [Fact]
     public async Task Only_the_owner_manages_people()
     {
         var home = await factory.NewHousehold();
@@ -230,6 +244,22 @@ public class GroupTests(KitchenFactory factory) : IClassFixture<KitchenFactory>
             Assert.Equal(HttpStatusCode.NoContent, all[0].StatusCode);
             Assert.All(all[1..], answer => Assert.Contains(answer.StatusCode, new[] { HttpStatusCode.OK, HttpStatusCode.NotFound }));
             Assert.Empty(await factory.Read<Guid>("select person_id from members where group_id = $1", home.Group));
+        }
+    }
+
+    [Fact]
+    public async Task Deleting_a_group_while_people_lose_their_links_breaks_nothing()
+    {
+        for (var i = 0; i < 20; i++)
+        {
+            var home = await factory.NewHousehold();
+            var (editor, edits) = await Join(home.Group, GroupRole.Edit);
+            for (var j = 0; j < 5; j++)
+                (await edits.PostAsJsonAsync("invitations", new JsonObject { ["role"] = "view" }, Stop)).EnsureSuccessStatusCode();
+            var (deleting, lowering, leaving) = (home.Client.DeleteAsync("", Stop), SetRole(home.Client, editor, "view"), Remove(edits, editor));
+            Assert.Equal(HttpStatusCode.NoContent, (await deleting).StatusCode);
+            foreach (var status in new[] { await lowering, await leaving })
+                Assert.Contains(status, new[] { HttpStatusCode.NoContent, HttpStatusCode.NotFound });
         }
     }
 

@@ -4,7 +4,7 @@ using static Kitchen.Api.Database;
 namespace Kitchen.Api;
 
 /// <summary>Keeps people, and the groups they belong to.</summary>
-public sealed class AccountStore(NpgsqlDataSource db)
+public sealed class AccountStore(NpgsqlDataSource db, InvitationStore invitations)
 {
     /// <summary>Returns null when the person is not in the group or is deactivated, or there is no such group.</summary>
     public async Task<GroupRole?> RoleOf(Guid group, Guid person)
@@ -70,16 +70,23 @@ public sealed class AccountStore(NpgsqlDataSource db)
     public async Task<string?> NameOf(Guid group) =>
         (await Read(db.CreateCommand("select name from groups where id = $1"), row => row.GetString(0), group)).SingleOrDefault();
 
-    /// <summary>Returns false when there is no such group.</summary>
-    public async Task<bool> Rename(Guid group, string name) =>
-        await Execute(db.CreateCommand("update groups set name = $2 where id = $1"), group, name) > 0;
+    public Task<MemberChange> Rename(Guid group, Guid by, string name) =>
+        ChangeGroup(group, by, by, async (connection, mine, _) =>
+        {
+            if (mine != GroupRole.Owner) return MemberChange.NotTheOwner;
+            await Execute(new("update groups set name = $2 where id = $1", connection), group, name);
+            return MemberChange.Done;
+        });
 
     /// <summary>Deletes the group and everything in it. Returns false when the person doesn't own it now.</summary>
     public async Task<bool> DeleteGroup(Guid group, Guid by)
     {
         await using var connection = await db.OpenConnectionAsync();
         await using var transaction = await connection.BeginTransactionAsync();
-        // Accepting locks an invitation and then the group, so this does too. Otherwise each could wait for the other.
+        // Changes to the group lock it and then its invitations, and accepting locks an invitation and then the group.
+        // So this takes its turn first, and shuts the group to everyone only once it has the invitations. Otherwise
+        // two of them could wait for each other.
+        await Execute(new("select from groups where id = $1 for no key update", connection), group);
         await Execute(new("select from invitations where group_id = $1 for update", connection), group);
         await Execute(new("select from groups where id = $1 for update", connection), group);
         var deleted = await Execute(new("""
@@ -98,9 +105,25 @@ public sealed class AccountStore(NpgsqlDataSource db)
         """), row => new Member(row.GetGuid(0), row.GetString(1), row.GetString(2), GroupRoles.Read(row.GetString(3))),
         group, after?.At, after?.Id);
 
+    /// <summary>
+    /// Makes sure that someone is active, and that they can edit the group if there is one, and keeps it so until the
+    /// transaction ends. Everything that takes these away waits for that, and then sees what the transaction saved.
+    /// </summary>
+    public static async Task<bool> KeepRight(NpgsqlConnection connection, Guid person, Guid? group)
+    {
+        async Task<bool> Keep(string row, params object?[] values) =>
+            (await Read(new($"select from {row} for share", connection), _ => true, values)).Count > 0;
+
+        if (!await Keep("people where id = $1 and deactivated_at is null", person)) return false;
+        if (group is null) return true;
+        // The group goes before its members, as it does when it is deleted.
+        await Execute(new("select from groups where id = $1 for key share", connection), group);
+        return await Keep("members where group_id = $1 and person_id = $2 and role in ('edit', 'owner')", group, person);
+    }
+
     /// <summary>Changes what someone can do. Making someone the owner hands the group over, and the old owner can then edit.</summary>
     public Task<MemberChange> ChangeRole(Guid group, Guid by, Guid person, GroupRole role) =>
-        ChangeMember(group, by, person, async (connection, mine, theirs) =>
+        ChangeGroup(group, by, person, async (connection, mine, theirs) =>
         {
             if (mine != GroupRole.Owner) return MemberChange.NotTheOwner;
             if (theirs == GroupRole.Owner) return role == GroupRole.Owner ? MemberChange.Done : MemberChange.NeedsAnOwner;
@@ -115,30 +138,33 @@ public sealed class AccountStore(NpgsqlDataSource db)
             }
             await Execute(new("update members set role = $3 where group_id = $1 and person_id = $2", connection),
                 group, person, role.Text());
+            if (role == GroupRole.View) await invitations.CancelAll(connection, person, group);
             return MemberChange.Done;
         });
 
     /// <summary>Removes someone. Anyone but the owner can remove themselves.</summary>
     public Task<MemberChange> RemoveMember(Guid group, Guid by, Guid person) =>
-        ChangeMember(group, by, person, async (connection, mine, theirs) =>
+        ChangeGroup(group, by, person, async (connection, mine, theirs) =>
         {
             if (by != person && mine != GroupRole.Owner) return MemberChange.NotTheOwner;
             if (theirs == GroupRole.Owner) return MemberChange.NeedsAnOwner;
+            await invitations.CancelAll(connection, person, group);
             await Execute(new("delete from members where group_id = $1 and person_id = $2", connection), group, person);
             return MemberChange.Done;
         });
 
     /// <summary>
-    /// Changes to who is in a group take turns, and each looks again at what both people can do, because the turn
+    /// Changes to a group and who is in it take turns, and each looks again at what both people can do, because the turn
     /// before may have changed it.
     /// </summary>
-    private async Task<MemberChange> ChangeMember(Guid group, Guid by, Guid person,
+    private async Task<MemberChange> ChangeGroup(Guid group, Guid by, Guid person,
         Func<NpgsqlConnection, GroupRole, GroupRole, Task<MemberChange>> change)
     {
         await using var connection = await db.OpenConnectionAsync();
         await using var transaction = await connection.BeginTransactionAsync();
         await Execute(new("select from groups where id = $1 for no key update", connection), group);
-        var roles = (await Read(new("select person_id, role from members where group_id = $1 and person_id in ($2, $3)", connection),
+        // Locked, so that a link or key being made right now is saved first, and can then be taken away.
+        var roles = (await Read(new("select person_id, role from members where group_id = $1 and person_id in ($2, $3) for update", connection),
             row => (Id: row.GetGuid(0), Role: GroupRoles.Read(row.GetString(1))), group, by, person)).ToDictionary(row => row.Id, row => row.Role);
         if (!roles.TryGetValue(by, out var mine) || !roles.TryGetValue(person, out var theirs)) return MemberChange.NotAMember;
         var result = await change(connection, mine, theirs);

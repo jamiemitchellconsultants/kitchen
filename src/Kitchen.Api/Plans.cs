@@ -12,8 +12,9 @@ public static class Plans
         rooms.MapPost("/", async (Guid group, Room room, Store store) =>
         {
             if (Invalid(Validation.Check(room)) is { } problem) return problem;
-            var saved = await store.AddRoom(group, room);
-            return Results.Created($"/api/groups/{group}/rooms/{saved.Id}", saved);
+            return await store.AddRoom(group, room) is { } saved
+                ? Results.Created($"/api/groups/{group}/rooms/{saved.Id}", saved)
+                : Results.NotFound();
         }).Produces<StoredRoom>(201).Needs(GroupRole.Edit);
         rooms.MapPut("/{id:guid}", async (Guid group, Guid id, Room room, Store store) =>
             Invalid(Validation.Check(room)) ?? Found(await store.ReplaceRoom(group, id, room))).Needs(GroupRole.Edit);
@@ -50,7 +51,7 @@ public static class Plans
         products.MapPost("/", async (Guid group, Product product, Store store) =>
         {
             if (Invalid(Validation.Check(product)) is { } problem) return problem;
-            return Results.Created((string?)null, await store.AddProduct(group, product));
+            return await store.AddProduct(group, product) is { } saved ? Results.Created((string?)null, saved) : Results.NotFound();
         }).Produces<StoredProduct>(201).Needs(GroupRole.Edit);
         products.MapPut("/{id:guid}", async (Guid group, Guid id, Product product, Store store) =>
             Invalid(Validation.Check(product)) ?? Found(await store.ReplaceProduct(group, id, product)))

@@ -6,16 +6,24 @@ namespace Kitchen.Api;
 /// <summary>Keeps the links that let someone join a group, or start one.</summary>
 public sealed class InvitationStore(NpgsqlDataSource db, TimeProvider clock)
 {
-    /// <summary>Makes a link to join the group, or to start one when there is no group. It works once, for 7 days.</summary>
-    public async Task<NewInvitation> Invite(Guid? group, GroupRole? role, string label, Guid by)
+    /// <summary>
+    /// Makes a link to join the group, or to start one when there is no group. It works once, for 7 days. Returns null
+    /// when the person can't make one now.
+    /// </summary>
+    public async Task<NewInvitation?> Invite(Guid? group, GroupRole? role, string label, Guid by)
     {
+        await using var connection = await db.OpenConnectionAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+        if (!await AccountStore.KeepRight(connection, by, group)) return null;
         var (token, hash) = Secrets.NewToken();
         var now = Now;
-        return (await Read(db.CreateCommand("""
+        var made = await Read(new("""
             insert into invitations (id, token_hash, label, group_id, role, created_by, created_at, expires_at)
             values ($1, $2, $3, $4, $5, $6, $7, $8) returning id, expires_at
-            """), row => new NewInvitation(row.GetGuid(0), label, role, row.GetDateTime(1), token),
-            Guid.CreateVersion7(), hash, label, group, role?.Text(), by, now, now.AddDays(7))).Single();
+            """, connection), row => new NewInvitation(row.GetGuid(0), label, role, row.GetDateTime(1), token),
+            Guid.CreateVersion7(), hash, label, group, role?.Text(), by, now, now.AddDays(7));
+        await transaction.CommitAsync();
+        return made.Single();
     }
 
     /// <summary>The group's links that still work, or those that start a group when there is no group. Newest first.</summary>
@@ -27,11 +35,34 @@ public sealed class InvitationStore(NpgsqlDataSource db, TimeProvider clock)
         """), row => new Invitation(row.GetGuid(0), row.GetString(1), ReadRole(row, 2), row.GetDateTime(3)),
         Now, group, after?.At, after?.Id);
 
-    /// <summary>Returns false when it has been used, and null when there is none.</summary>
-    public async Task<bool?> CancelInvitation(Guid? group, Guid id) => (await Read(db.CreateCommand($"""
-        update invitations set cancelled_at = case when accepted_at is null then coalesce(cancelled_at, $1) end
-        where id = $3 and {OfGroup} returning accepted_at is null
-        """), row => (bool?)row.GetBoolean(0), Now, group, id)).SingleOrDefault();
+    /// <summary>
+    /// Returns false when it has been used, and null when there is none or the person can't edit the group now. Without
+    /// a group it is for admins, which the database doesn't know about.
+    /// </summary>
+    public async Task<bool?> CancelInvitation(Guid? group, Guid id, Guid by)
+    {
+        await using var connection = await db.OpenConnectionAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+        // Looked at only once it is locked, as when accepting.
+        await Execute(new("select from invitations where id = $1 for update", connection), id);
+        var cancelled = await Read(new($"""
+            update invitations set cancelled_at = case when accepted_at is null then coalesce(cancelled_at, $1) end
+            where id = $3 and {OfGroup} and ($2 is null or exists (
+                select from members where group_id = $2 and person_id = $4 and role in ('edit', 'owner')))
+            returning accepted_at is null
+            """, connection), row => (bool?)row.GetBoolean(0), Now, group, id, by);
+        await transaction.CommitAsync();
+        return cancelled.SingleOrDefault();
+    }
+
+    /// <summary>
+    /// Cancels every unused link that someone made, for good: getting back the right to invite doesn't bring them back.
+    /// Without a group, that is their links for every group and those that start one.
+    /// </summary>
+    public Task CancelAll(NpgsqlConnection connection, Guid by, Guid? group) => Execute(new("""
+        update invitations set cancelled_at = $1
+        where created_by = $2 and ($3::uuid is null or group_id = $3) and accepted_at is null and cancelled_at is null
+        """, connection), Now, by, group);
 
     public async Task<InvitationDetails> Look(byte[] hash) => await Find(db.CreateCommand(FindLink), hash) switch
     {

@@ -36,7 +36,7 @@ public record Member(Guid Id, string Name, string Email, GroupRole Role);
 
 public record GroupName(Guid Id, string Name);
 
-/// <summary>What came of changing or removing someone in a group.</summary>
+/// <summary>What came of changing a group, or someone in it.</summary>
 public enum MemberChange { Done, NotAMember, NotTheOwner, NeedsAnOwner, CannotEdit }
 
 /// <summary>A link that is waiting to be used. Without a role, it starts a group.</summary>
