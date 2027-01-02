@@ -28,7 +28,7 @@ public static partial class Notes
     public static void MapNotes(this RouteGroupBuilder api)
     {
         var notes = api.MapGroup("/notes").WithTags("Notes");
-        notes.MapGet("/", (Guid group, Store store) => store.Notes(group)).Needs(GroupRole.View);
+        notes.MapGet("/", (Guid group, Store store) => store.Notes(group)).Needs(GroupRole.View).Agents(AgentScope.View);
         notes.MapGet("/{name}", async (Guid group, string name, Store store, InHand inHand, HttpContext http) =>
         {
             if (!GoodName().IsMatch(name)) return Results.NotFound();
@@ -51,7 +51,7 @@ public static partial class Notes
             http.Response.Headers.CacheControl = Kept;
             return Results.Stream(note.Content, Types[name[(name.LastIndexOf('.') + 1)..]],
                 entityTag: new EntityTagHeaderValue($"\"{note.UpdatedAt.Ticks:x}\""));
-        }).Needs(GroupRole.View);
+        }).Needs(GroupRole.View).Agents(AgentScope.View);
         notes.MapPut("/{name}", async (
             Guid group, string name, string title, string section, bool? outOfDate,
             HttpContext http, Store store, InHand inHand, IConfiguration settings) =>
@@ -82,15 +82,16 @@ public static partial class Notes
             if (content.Length == 0) return Refused("The file is empty.");
             if (content.Length < http.Request.ContentLength) return Refused("Only part of the file arrived. Try again.");
             var limit = settings.GetValue("Limits:NotesPerGroup", MaxGroupSize);
-            return await store.SaveNote(group, name, title.Trim(), where, outOfDate ?? false, content, limit) switch
+            return await store.SaveNote(group, name, title.Trim(), where, outOfDate ?? false, content, limit, http.Visitor().MayReplaceNotes) switch
             {
                 { Saved: { } saved } => Results.Ok(saved),
+                { Result: Addition.Taken } => Results.Problem("An agent can't replace a note. Choose another name.", statusCode: 409),
                 { Result: Addition.TooMany } => Results.Problem(
                     Plans.Full("group", Store.MaxNotes, "notes and photos", "Delete one first."), statusCode: 409),
                 { Result: Addition.TooBig } => Results.Problem("This group's notes and photos are full. Delete some first.", statusCode: 413),
                 _ => Results.NotFound(),
             };
-        }).Produces<StoredNote>().Needs(GroupRole.Edit).TakesUpTo(MaxSize);
+        }).Produces<StoredNote>().Needs(GroupRole.Edit).Agents(AgentScope.Edit).TakesUpTo(MaxSize);
         notes.MapDelete("/{name}", async (Guid group, string name, Store store) =>
             await store.DeleteNote(group, name) ? Results.NoContent() : Results.NotFound()).Needs(GroupRole.Edit);
     }

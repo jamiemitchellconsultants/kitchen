@@ -130,9 +130,10 @@ public sealed class Store(NpgsqlDataSource db, JsonSerializerOptions json)
 
     /// <summary>
     /// Saves nothing when there is no such group, or when its notes would be too many or come to more than the limit, in bytes.
+    /// Nor does it when there is one with that name already, unless it may be replaced.
     /// </summary>
     public async Task<Added<StoredNote>> SaveNote(
-        Guid group, string name, string title, NoteSection section, bool outOfDate, Pieces content, long limit)
+        Guid group, string name, string title, NoteSection section, bool outOfDate, Pieces content, long limit, bool mayReplace)
     {
         await using var connection = await db.OpenConnectionAsync();
         await using var transaction = await connection.BeginTransactionAsync();
@@ -140,11 +141,16 @@ public sealed class Store(NpgsqlDataSource db, JsonSerializerOptions json)
         await using var turn = Command(connection, "select id from groups where id = $1 for no key update", Id(group));
         if (await turn.ExecuteScalarAsync() is null) return new(Addition.NoPlace);
 
-        await using (var others = Command(connection,
-            "select count(*), coalesce(sum(length(content)), 0)::bigint from notes where group_id = $1 and name <> $2", Id(group), Text(name)))
+        await using (var others = Command(connection, """
+            select count(*) filter (where name <> $2), coalesce(sum(length(content)) filter (where name <> $2), 0)::bigint,
+                count(*) filter (where name = $2)
+            from notes where group_id = $1
+            """, Id(group), Text(name)))
         await using (var reader = await others.ExecuteReaderAsync())
         {
             await reader.ReadAsync();
+            // Only so that a full group isn't given as the reason. Whether it is replaced is decided below, as it is saved.
+            if (!mayReplace && reader.GetInt64(2) > 0) return new(Addition.Taken);
             if (reader.GetInt64(0) >= MaxNotes) return new(Addition.TooMany);
             if (reader.GetInt64(1) + content.Length > limit) return new(Addition.TooBig);
         }
@@ -153,12 +159,13 @@ public sealed class Store(NpgsqlDataSource db, JsonSerializerOptions json)
             insert into notes (group_id, name, title, section, out_of_date, content) values ($1, $2, $3, $4, $5, $6)
             on conflict (group_id, name) do update
                 set title = $3, section = $4, out_of_date = $5, content = $6, updated_at = now()
+                where $7
             returning {NoteColumns}
-            """, Id(group), Text(name), Text(title), Text(section.ToString()), new() { Value = outOfDate }, new() { Value = content, NpgsqlDbType = NpgsqlDbType.Bytea });
+            """, Id(group), Text(name), Text(title), Text(section.ToString()), new() { Value = outOfDate }, new() { Value = content, NpgsqlDbType = NpgsqlDbType.Bytea }, new() { Value = mayReplace });
         StoredNote saved;
         await using (var reader = await save.ExecuteReaderAsync())
         {
-            await reader.ReadAsync();
+            if (!await reader.ReadAsync()) return new(Addition.Taken);
             saved = ReadNote(reader);
         }
         await transaction.CommitAsync();
@@ -243,7 +250,10 @@ public sealed class Store(NpgsqlDataSource db, JsonSerializerOptions json)
 
 public record NoteFile(Pieces Content, DateTime UpdatedAt);
 
-/// <summary>What came of adding something. There is no place for it when what it belongs to isn't there.</summary>
-public enum Addition { Done, NoPlace, TooMany, TooBig }
+/// <summary>
+/// What came of adding something. There is no place for it when what it belongs to isn't there. Its name is taken when
+/// something has it that may not be replaced.
+/// </summary>
+public enum Addition { Done, NoPlace, TooMany, TooBig, Taken }
 
 public record Added<T>(Addition Result, T? Saved = null) where T : class;

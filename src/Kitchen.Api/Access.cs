@@ -28,6 +28,9 @@ public record Visitor(Guid Person, string Name, string Email, bool Admin, AgentS
 
     /// <summary>Locking a design keeps it as it is, so an agent needs leave to do anything before it can change that.</summary>
     public bool MayLock => AgentScope is null or Api.AgentScope.All;
+
+    /// <summary>A note that is replaced can't be had back, so an agent with less than leave to do anything only adds them.</summary>
+    public bool MayReplaceNotes => AgentScope is null or Api.AgentScope.All;
 }
 
 /// <summary>Endpoint metadata: the least that someone must be able to do in the group.</summary>

@@ -143,7 +143,7 @@ in their groups, and never does more than they can. Three clients can ask for on
 
 | Client | For | Scopes |
 | --- | --- | --- |
-| `kitchen-agent` | An AI agent | `kitchen:view` to look at designs and products, or `kitchen:edit` to change them too. It can't delete anything, lock a design or reach notes. |
+| `kitchen-agent` | An AI agent | `kitchen:view` to look at designs, products and notes, or `kitchen:edit` to change designs and add products, notes and photos too. It can't delete anything, lock a design or replace a note. |
 | `kitchen-scripts` | Your own scripts | `kitchen:all`, for everything in the table above |
 | `kitchen-sample` | `scripts/load-sample.sh`, and trying things on your own machine | `kitchen:all`, with a password and no browser |
 
