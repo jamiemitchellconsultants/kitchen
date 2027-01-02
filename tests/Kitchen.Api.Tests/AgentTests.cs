@@ -127,7 +127,7 @@ public class AgentTests(KitchenFactory factory) : IClassFixture<KitchenFactory>
     }
 
     // All that the scanner reaches in a group. What isn't here is closed to it.
-    private static readonly string[] ForTheScanner = ["GET rooms", "GET rooms/{id:guid}", "POST rooms"];
+    private static readonly string[] ForTheScanner = ["GET rooms", "GET rooms/{id:guid}", "POST rooms", "PUT rooms/{id:guid}/scan"];
 
     [Theory]
     [MemberData(nameof(Paths), DisableDiscoveryEnumeration = true)]

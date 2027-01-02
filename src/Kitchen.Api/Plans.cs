@@ -11,14 +11,30 @@ public static class Plans
         rooms.MapGet("/", (Guid group, Store store) => store.Rooms(group)).Needs(GroupRole.View).Agents(AgentScope.View).Scanner();
         rooms.MapGet("/{id:guid}", async (Guid group, Guid id, Store store) => Found(await store.Room(group, id)))
             .Needs(GroupRole.View).Agents(AgentScope.View).Scanner();
-        rooms.MapPost("/", async (Guid group, Room room, Store store) =>
+        // With an id, a room that was sent before is given back, for when the first answer was lost.
+        rooms.MapPost("/", async (Guid group, Guid? id, Room room, Store store) =>
         {
             if (Invalid(Validation.Check(room)) is { } problem) return problem;
-            return Created(await store.AddRoom(group, room), saved => $"/api/groups/{group}/rooms/{saved.Id}",
-                Full("group", Store.MaxRooms, "rooms", "Delete a room first."));
-        }).Produces<StoredRoom>(201).Needs(GroupRole.Edit).Scanner();
+            return await (id is { } chosen ? store.AddRoom(group, chosen, room) : store.AddRoom(group, room)) switch
+            {
+                { Result: Addition.AlreadyThere, Saved: { } there } => Results.Ok(there),
+                { Result: Addition.Taken } => Results.Problem("This id is taken.", statusCode: 409),
+                var added => Created(added, saved => $"/api/groups/{group}/rooms/{saved.Id}",
+                    Full("group", Store.MaxRooms, "rooms", "Delete a room first.")),
+            };
+        }).Produces<StoredRoom>().Produces<StoredRoom>(201).Needs(GroupRole.Edit).Scanner();
         rooms.MapPut("/{id:guid}", async (Guid group, Guid id, Room room, Store store) =>
             Invalid(Validation.Check(room)) ?? Found(await store.ReplaceRoom(group, id, room))).Needs(GroupRole.Edit);
+        // Unlike the plain way to replace a room, this keeps what was added in Kitchen.
+        rooms.MapPut("/{id:guid}/scan", async (Guid group, Guid id, ScannedRoom scan, Store store) =>
+            // The services were checked when they were saved, so a valid scan makes a valid room.
+            Invalid(Validation.Check(scan.Alone())) ?? await store.UpdateRoom(group, id, scan) switch
+            {
+                null => Results.NotFound(),
+                { ChangedAt: { } at } => Results.Problem("This room was changed in Kitchen after you last saw it. Nothing was saved.", statusCode: 409,
+                    extensions: new Dictionary<string, object?> { ["code"] = "changed", ["changedAt"] = at }),
+                var updated => Results.Ok(updated.Saved),
+            }).Produces<StoredRoom>().Needs(GroupRole.Edit).Scanner();
         rooms.MapDelete("/{id:guid}", async (Guid group, Guid id, Store store) =>
             await store.DeleteRoom(group, id) ? Results.NoContent() : Results.NotFound()).Needs(GroupRole.Edit);
 

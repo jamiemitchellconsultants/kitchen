@@ -126,7 +126,9 @@ These paths are all under `/api/groups/{group}`. While you are signed in,
 | Request | Does |
 | --- | --- |
 | `GET`, `POST /rooms` | List or add rooms |
+| `POST /rooms?id={id}` | Add a room under an id of your own. Sending it again gives back the one that is there |
 | `GET`, `PUT`, `DELETE /rooms/{id}` | Read, correct or delete a room and its options |
+| `PUT /rooms/{id}/scan` | Update a room from a corrected scan. Its services, door hinges and options stay. Send the `updatedAt` that you last saw as `seen`: if the room has changed since, nothing is saved and you get a 409 |
 | `GET`, `POST /rooms/{id}/options` | List or add options for a room |
 | `GET`, `PUT`, `DELETE /options/{id}` | Read, change or delete an option |
 | `POST /options/{id}/copy` | Copy an option under a new name |
