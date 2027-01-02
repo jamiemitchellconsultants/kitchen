@@ -43,7 +43,7 @@ public sealed class CleanUp(
             return;
         }
 
-        var (deleted, failed) = (0, 0);
+        var (deleted, failed, why) = (0, 0, "");
         foreach (var account in uninvited)
         {
             if (stop.IsCancellationRequested) break;
@@ -55,12 +55,21 @@ public sealed class CleanUp(
                 await keycloak.Delete(account.Id);
                 deleted++;
             }
-            catch (Exception)
+            catch (Exception e)
             {
                 failed++;
+                why = Reason(e);
             }
         }
         if (deleted > 0) log.LogInformation("Deleted {Count} accounts that nobody invited.", deleted);
-        if (failed > 0) log.LogWarning("Could not delete {Count} accounts that nobody invited.", failed);
+        if (failed > 0) log.LogWarning("Could not delete {Count} accounts that nobody invited. The last failure: {Why}", failed, why);
     }
+
+    // Not the exception's own message, which can hold an address.
+    private static string Reason(Exception e) => e switch
+    {
+        HttpRequestException { StatusCode: { } status } => $"Keycloak answered {(int)status}",
+        HttpRequestException http => $"Keycloak could not be reached ({http.HttpRequestError})",
+        _ => e.GetType().Name,
+    };
 }

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 
@@ -142,6 +143,40 @@ public class AdminTests(KitchenFactory factory) : IClassFixture<KitchenFactory>,
         await Pressed(admin, home.Owner, "deactivate");
         // The account may be disabled, with only its sessions left to end.
         Is(await Pressed(admin, home.Owner, "reactivate"), deactivated: false, pending: true);
+    }
+
+    [Theory]
+    [InlineData("nothing")]
+    [InlineData("all but ending sessions")]
+    public async Task Reactivating_ends_the_Keycloak_sessions_that_deactivating_could_not(string answered)
+    {
+        // Kitchen's own client, and an account on the other side that a lost phone is still signed in to.
+        var (enabled, signedIn, away) = (true, true, true);
+        var network = new KeycloakNetwork
+        {
+            Answer = request =>
+            {
+                var logout = request.RequestUri!.AbsolutePath.EndsWith("/logout", StringComparison.Ordinal);
+                if (away && (logout || answered == "nothing")) return new(HttpStatusCode.BadGateway);
+                if (logout) signedIn = false;
+                else enabled = request.Content!.ReadAsStringAsync(Stop).Result.Contains("true");
+                return new(HttpStatusCode.NoContent);
+            },
+        };
+        var settings = new ConfigurationBuilder().AddInMemoryCollection(new KitchenFactory().Settings!).Build();
+        using var keycloak = new Keycloak(settings, TimeProvider.System, network);
+        await using var api = new KitchenFactory { OtherKeycloakAdmin = keycloak };
+        var (home, (_, admin)) = (await api.NewHousehold(), await api.NewAdmin());
+
+        Is(await Pressed(admin, home.Owner, "deactivate"), deactivated: true, pending: true);
+        Is(await Pressed(admin, home.Owner, "reactivate"), deactivated: false, pending: true);
+        Assert.True(signedIn);
+        // It stays disabled for as long as the phone is signed in.
+        Assert.Equal(answered == "nothing", enabled);
+
+        away = false;
+        Is(await Pressed(admin, home.Owner, "reactivate"), deactivated: false, pending: false);
+        Assert.Equal((true, false), (enabled, signedIn));
     }
 
     [Fact]
@@ -403,7 +438,7 @@ public class AdminTests(KitchenFactory factory) : IClassFixture<KitchenFactory>,
         factory.KeycloakAdmin.GoAway();
         var response = await Press(admin, home.Owner, "new-password");
         Assert.Equal(HttpStatusCode.BadGateway, response.StatusCode);
-        Assert.Equal("Keycloak didn't confirm the new password. Try again in a minute.",
+        Assert.Equal("Keycloak didn't confirm the new password. The old one may have stopped working, so try again in a minute.",
             (string)(await response.Content.ReadFromJsonAsync<JsonObject>(Stop))!["detail"]!);
         Assert.Equal(HttpStatusCode.OK, await Get(home.Client));
     }

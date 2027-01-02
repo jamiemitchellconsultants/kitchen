@@ -57,7 +57,8 @@ public static class Admin
         catch (Exception e)
         {
             Log(http).LogWarning("Keycloak didn't confirm a new password: {Why}", e.Message);
-            return Results.Problem("Keycloak didn't confirm the new password. Try again in a minute.", statusCode: 502);
+            return Results.Problem("Keycloak didn't confirm the new password. The old one may have stopped working, so try again in a minute.",
+                statusCode: 502);
         }
         return await accounts.EndSessions(id) ? Results.Ok(new NewPassword(password)) : Deactivated();
 

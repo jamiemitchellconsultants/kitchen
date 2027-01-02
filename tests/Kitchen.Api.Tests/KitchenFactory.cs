@@ -42,6 +42,9 @@ public class KitchenFactory : WebApplicationFactory<Program>
 
     public KeycloakAdminStandIn KeycloakAdmin { get; } = new();
 
+    /// <summary>Used in place of the stand-in above. Set before the first request.</summary>
+    public IKeycloak? OtherKeycloakAdmin { get; init; }
+
     /// <summary>Set before the first request, to move the time.</summary>
     public TimeProvider? Clock { get; init; }
 
@@ -58,7 +61,7 @@ public class KitchenFactory : WebApplicationFactory<Program>
         builder.ConfigureTestServices(services =>
         {
             if (Clock is not null) services.AddSingleton(Clock);
-            services.AddSingleton<IKeycloak>(KeycloakAdmin);
+            services.AddSingleton(OtherKeycloakAdmin ?? KeycloakAdmin);
             services.Configure<OpenIdConnectOptions>(SignIn.Keycloak, options =>
             {
                 options.Configuration = Keycloak.Metadata;

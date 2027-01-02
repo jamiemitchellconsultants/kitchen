@@ -10,10 +10,14 @@ public interface IKeycloak
 {
     /// <summary>Disables the account, then ends its sessions.</summary>
     Task Disable(Guid person);
+    /// <summary>
+    /// Ends the account's sessions, then enables it. Disabling may not have ended them, and a browser that is still signed
+    /// in to Keycloak comes back without a password.
+    /// </summary>
     Task Enable(Guid person);
     /// <summary>
-    /// Sets a password that must be changed at the next sign-in, then ends the account's sessions. Otherwise a browser
-    /// that is still signed in to Keycloak could come back without it.
+    /// Sets a password that must be changed at the next sign-in. It ends the account's sessions before and after, because
+    /// a browser that is still signed in to Keycloak would be asked to choose the new password.
     /// </summary>
     Task SetTemporaryPassword(Guid person, string password);
     Task<List<KeycloakAccount>> Accounts();
@@ -70,10 +74,15 @@ public sealed class Keycloak : IKeycloak, IDisposable
         await EndSessions(person);
     }
 
-    public Task Enable(Guid person) => Change(HttpMethod.Put, $"/{person}", new { enabled = true });
+    public async Task Enable(Guid person)
+    {
+        await EndSessions(person);
+        await Change(HttpMethod.Put, $"/{person}", new { enabled = true });
+    }
 
     public async Task SetTemporaryPassword(Guid person, string password)
     {
+        await EndSessions(person);
         await Change(HttpMethod.Put, $"/{person}/reset-password", new { type = "password", temporary = true, value = password });
         await EndSessions(person);
     }

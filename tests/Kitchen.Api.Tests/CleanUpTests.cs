@@ -82,6 +82,31 @@ public class CleanUpTests
     }
 
     [Fact]
+    public async Task The_last_failure_is_logged_without_saying_who_or_where()
+    {
+        await using var api = Start();
+        var (first, second) = (Stranger(api), Stranger(api));
+        async Task<string> Logs(Exception failure)
+        {
+            api.Logged.Clear();
+            api.KeycloakAdmin.Before = (what, person) => what != "delete" ? Task.CompletedTask
+                : throw (person == first ? new InvalidOperationException("The first failure") : failure);
+            await CleanUpOf(api).Run(Stop);
+            return Assert.Single(api.Logged, line => line.Contains("Could not delete 2 "));
+        }
+
+        var where = $"(keycloak.example.test:443) /users/{second} token-1";
+        var refused = await Logs(new HttpRequestException(where, null, HttpStatusCode.Forbidden));
+        var absent = await Logs(new HttpRequestException(HttpRequestError.ConnectionError, where));
+        var late = await Logs(new TaskCanceledException(where));
+        Assert.Contains("403", refused);
+        Assert.Contains("ConnectionError", absent);
+        Assert.Contains("TaskCanceledException", late);
+        foreach (var line in new[] { refused, absent, late })
+            foreach (var secret in new[] { "keycloak.example.test", second.ToString(), "token-1" }) Assert.DoesNotContain(secret, line);
+    }
+
+    [Fact]
     public async Task Someone_who_accepts_while_it_runs_is_spared()
     {
         await using var api = Start();

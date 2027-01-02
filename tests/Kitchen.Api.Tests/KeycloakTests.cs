@@ -15,7 +15,7 @@ public class KeycloakTests
     private const string Users = "https://keycloak.example.test/admin/realms/kitchen/users";
     private const string Tokens = "https://keycloak.example.test/realms/kitchen/protocol/openid-connect/token";
 
-    private readonly Network network = new();
+    private readonly KeycloakNetwork network = new();
     private readonly FakeTimeProvider clock = new();
     private readonly Guid person = Guid.NewGuid();
 
@@ -91,19 +91,21 @@ public class KeycloakTests
     }
 
     [Fact]
-    public async Task Enabling_sends_enabled_true()
+    public async Task Enabling_logs_out_then_sends_enabled_true()
     {
         await Connect().Enable(person);
-        Assert.Equal([("""{"enabled":true}""", $"PUT {Users}/{person}")], network.Sent.Skip(1).Select(asked => (asked.Body, asked.Line)));
+        Assert.Equal([("", $"POST {Users}/{person}/logout"), ("""{"enabled":true}""", $"PUT {Users}/{person}")],
+            network.Sent.Skip(1).Select(asked => (asked.Body, asked.Line)));
     }
 
     [Fact]
-    public async Task A_temporary_password_must_be_changed_and_ends_sessions()
+    public async Task A_temporary_password_must_be_changed_and_ends_sessions_before_and_after()
     {
         await Connect().SetTemporaryPassword(person, "made-up-password");
-        Assert.Equal([$"PUT {Users}/{person}/reset-password", $"POST {Users}/{person}/logout"], network.Sent.Skip(1).Select(asked => asked.Line));
+        Assert.Equal([$"POST {Users}/{person}/logout", $"PUT {Users}/{person}/reset-password", $"POST {Users}/{person}/logout"],
+            network.Sent.Skip(1).Select(asked => asked.Line));
         Assert.True(JsonNode.DeepEquals(new JsonObject { ["type"] = "password", ["temporary"] = true, ["value"] = "made-up-password" },
-            JsonNode.Parse(network.Sent.ElementAt(1).Body)));
+            JsonNode.Parse(network.Sent.ElementAt(2).Body)));
     }
 
     [Theory]
@@ -173,8 +175,8 @@ public class KeycloakTests
             foreach (var secret in new[] { Secret, "token-1", "made-up-password" }) Assert.DoesNotContain(secret, failure);
         }
         if (status != HttpStatusCode.NotFound) await Assert.ThrowsAsync<HttpRequestException>(() => keycloak.Exists(person));
-        // Ending the sessions of an account that is still enabled would do nothing.
-        Assert.DoesNotContain(network.Sent, asked => asked.Line.EndsWith("/logout", StringComparison.Ordinal));
+        // Each stopped at its first failure. So nobody is enabled, or given a password, while a session may be left.
+        Assert.Equal(status == HttpStatusCode.NotFound ? 6 : 7, network.Sent.Count(asked => asked.Line != $"POST {Tokens}"));
     }
 
     private static Func<HttpRequestMessage, HttpResponseMessage> PageOf(List<KeycloakAccount> all) => request =>
@@ -189,23 +191,23 @@ public class KeycloakTests
             })),
         };
     };
+}
 
-    /// <summary>Gives out numbered tokens that last five minutes, and answers everything else as asked, or with 204.</summary>
-    private sealed class Network : HttpMessageHandler
+/// <summary>Gives out numbered tokens that last five minutes, and answers everything else as asked, or with 204.</summary>
+public sealed class KeycloakNetwork : HttpMessageHandler
+{
+    private int tokens;
+
+    public ConcurrentQueue<(string Line, string Body, string? Authorization)> Sent { get; } = [];
+    public Func<HttpRequestMessage, HttpResponseMessage>? Answer { get; set; }
+    public HttpStatusCode TokenStatus { get; set; } = HttpStatusCode.OK;
+
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancel)
     {
-        private int tokens;
-
-        public ConcurrentQueue<(string Line, string Body, string? Authorization)> Sent { get; } = [];
-        public Func<HttpRequestMessage, HttpResponseMessage>? Answer { get; set; }
-        public HttpStatusCode TokenStatus { get; set; } = HttpStatusCode.OK;
-
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancel)
-        {
-            var body = request.Content is null ? "" : await request.Content.ReadAsStringAsync(cancel);
-            Sent.Enqueue(($"{request.Method} {request.RequestUri}", body, request.Headers.Authorization?.ToString()));
-            if (request.RequestUri!.AbsolutePath.EndsWith("/token", StringComparison.Ordinal))
-                return new(TokenStatus) { Content = JsonContent.Create(new { access_token = $"token-{++tokens}", expires_in = 300, token_type = "Bearer" }) };
-            return Answer?.Invoke(request) ?? new(HttpStatusCode.NoContent);
-        }
+        var body = request.Content is null ? "" : await request.Content.ReadAsStringAsync(cancel);
+        Sent.Enqueue(($"{request.Method} {request.RequestUri}", body, request.Headers.Authorization?.ToString()));
+        if (request.RequestUri!.AbsolutePath.EndsWith("/token", StringComparison.Ordinal))
+            return new(TokenStatus) { Content = JsonContent.Create(new { access_token = $"token-{++tokens}", expires_in = 300, token_type = "Bearer" }) };
+        return Answer?.Invoke(request) ?? new(HttpStatusCode.NoContent);
     }
 }
