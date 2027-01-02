@@ -15,7 +15,7 @@ public static class Scans
 {
     /// <summary>
     /// The room with the scan's name, height, corners and openings. A door that is still on the same wall, and overlaps
-    /// where it was, keeps its hinge. The rest of the room stays as it is.
+    /// where it was, keeps its hinge as it is here, also when it has none. The rest of the room stays as it is.
     /// </summary>
     public static Room Merge(Room kept, ScannedRoom scan)
     {
@@ -34,7 +34,7 @@ public static class Scans
             if (used.Contains(before.Index) || placed.Contains(after.Index)) continue;
             used.Add(before.Index);
             placed.Add(after.Index);
-            openings[after.Index] = after.Door with { Hinge = before.Door.Hinge ?? after.Door.Hinge };
+            openings[after.Index] = after.Door with { Hinge = before.Door.Hinge };
         }
         return kept with { Name = scan.Name, CeilingHeight = scan.CeilingHeight, Corners = scan.Corners, Openings = openings };
     }

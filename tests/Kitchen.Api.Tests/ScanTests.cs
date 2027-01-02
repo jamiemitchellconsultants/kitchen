@@ -87,10 +87,11 @@ public class ScanTests(KitchenFactory factory) : IClassFixture<KitchenFactory>
     }
 
     [Fact]
-    public void Kitchens_hinge_wins_over_the_phones_which_is_used_where_kitchen_has_none()
+    public void Kitchens_hinge_wins_over_the_phones_also_when_it_has_none()
     {
         var kept = Kept(Door(2, 300, 800, DoorHinge.Left), Door(1, 300, 800));
-        Assert.Equal([DoorHinge.Left, DoorHinge.Right, DoorHinge.Right], Hinges(kept,
+        // The last door is new to Kitchen.
+        Assert.Equal([DoorHinge.Left, null, DoorHinge.Right], Hinges(kept,
             Scanned(Door(2, 300, 800, DoorHinge.Right), Door(1, 300, 800, DoorHinge.Right), Door(0, 300, 800, DoorHinge.Right))));
     }
 
@@ -215,6 +216,19 @@ public class ScanTests(KitchenFactory factory) : IClassFixture<KitchenFactory>
         await factory.Run($"update rooms set updated_at = '{changed}' where id = $1", id);
         foreach (var other in near) await Asks(home.Client, id, () => Update(Scanner(home), id, other));
         await Saved(HttpStatusCode.OK, Update(Scanner(home), id, (await Room(home.Client, id))["updatedAt"]));
+    }
+
+    [Fact]
+    public async Task A_room_that_would_not_be_valid_with_what_it_keeps_is_not_saved()
+    {
+        var home = await factory.NewHousehold();
+        var id = await Add(home.Client, "rooms", Sample("room.json"));
+        // As if the rules had been looser when it was saved.
+        await factory.Run("update rooms set document = jsonb_set(document, '{services,0,height}', '-1') where id = $1", id);
+        var before = await Room(home.Client, id);
+        foreach (var seen in new[] { before["updatedAt"], null })
+            Assert.Contains("services[0].height", (await Saved(HttpStatusCode.BadRequest, Update(Scanner(home), id, seen))).ToJsonString());
+        Same(before, await Room(home.Client, id));
     }
 
     [Fact]

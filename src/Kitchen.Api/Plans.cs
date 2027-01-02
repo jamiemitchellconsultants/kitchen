@@ -27,10 +27,10 @@ public static class Plans
             Invalid(Validation.Check(room)) ?? Found(await store.ReplaceRoom(group, id, room))).Needs(GroupRole.Edit);
         // Unlike the plain way to replace a room, this keeps what was added in Kitchen.
         rooms.MapPut("/{id:guid}/scan", async (Guid group, Guid id, ScannedRoom scan, Store store) =>
-            // The services were checked when they were saved, so a valid scan makes a valid room.
             Invalid(Validation.Check(scan.Alone())) ?? await store.UpdateRoom(group, id, scan) switch
             {
                 null => Results.NotFound(),
+                { Errors: { } errors } => Invalid(errors),
                 { ChangedAt: { } at } => Results.Problem("This room was changed in Kitchen after you last saw it. Nothing was saved.", statusCode: 409,
                     extensions: new Dictionary<string, object?> { ["code"] = "changed", ["changedAt"] = at }),
                 var updated => Results.Ok(updated.Saved),
