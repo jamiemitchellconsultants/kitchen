@@ -4,17 +4,26 @@ using static Kitchen.Api.Database;
 namespace Kitchen.Api;
 
 /// <summary>Keeps the links that let someone join a group, or start one.</summary>
-public sealed class InvitationStore(NpgsqlDataSource db, TimeProvider clock)
+public sealed class InvitationStore(NpgsqlDataSource db, TimeProvider clock, IConfiguration settings)
 {
+    /// <summary>How many links can be open at once for a group, and how many of those that start one.</summary>
+    public int Most { get; } = settings.GetValue("Limits:Invitations", 100);
+
     /// <summary>
-    /// Makes a link to join the group, or to start one when there is no group. It works once, for 7 days. Returns null
-    /// when the person can't make one now.
+    /// Makes a link to join the group, or to start one when there is no group. It works once, for 7 days. There is no
+    /// place for it when the person can't make one now.
     /// </summary>
-    public async Task<NewInvitation?> Invite(Guid? group, GroupRole? role, string label, Guid by)
+    public async Task<Added<NewInvitation>> Invite(Guid? group, GroupRole? role, string label, Guid by)
     {
         await using var connection = await db.OpenConnectionAsync();
         await using var transaction = await connection.BeginTransactionAsync();
-        if (!await AccountStore.KeepRight(connection, by, group)) return null;
+        // With a group, this also takes turns with others who add to it.
+        if (!await AccountStore.KeepRight(connection, by, group)) return new(Addition.NoPlace);
+        if (group is null) await Execute(new("select pg_advisory_xact_lock(5459488)", connection));
+        var open = await Read(new($"with links as ({Links}) select count(*) from links where state = 'open' and {OfGroup}", connection),
+            row => row.GetInt64(0), Now, group);
+        if (open.Single() >= Most) return new(Addition.TooMany);
+
         var (token, hash) = Secrets.NewToken();
         var now = Now;
         var made = await Read(new("""
@@ -23,7 +32,7 @@ public sealed class InvitationStore(NpgsqlDataSource db, TimeProvider clock)
             """, connection), row => new NewInvitation(row.GetGuid(0), label, role, row.GetDateTime(1), token),
             Guid.CreateVersion7(), hash, label, group, role?.Text(), by, now, now.AddDays(7));
         await transaction.CommitAsync();
-        return made.Single();
+        return new(Addition.Done, made.Single());
     }
 
     /// <summary>The group's links that still work, or those that start a group when there is no group. Newest first.</summary>

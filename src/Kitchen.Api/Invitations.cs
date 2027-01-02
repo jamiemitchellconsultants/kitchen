@@ -43,7 +43,8 @@ public static class Invitations
     /// <summary>What someone who was sent a link does with it.</summary>
     public static void MapAccepting(this WebApplication app)
     {
-        var invitations = app.MapGroup("/api/invitations").PeopleOnly().WithTags("Invitations");
+        // Anyone can send these, and a link's token is short.
+        var invitations = app.MapGroup("/api/invitations").PeopleOnly().WithTags("Invitations").TakesUpTo(8 * 1024);
         // A POST, so that the token stays out of the address.
         invitations.MapPost("/look", (LookRequest asked, InvitationStore store) => store.Look(Secrets.Hash(asked.Token)))
             .AllowAnonymous();
@@ -92,9 +93,13 @@ public static class Invitations
     {
         if (Groups.OneLine(label ?? "") is not { } line)
             return Results.Problem("The label must be one line of up to 100 characters.", statusCode: 400);
-        return await store.Invite(group, role, line, http.Visitor().Person) is { } made
-            ? Results.Created((string?)null, made)
-            : await http.RefusalNow();
+        return await store.Invite(group, role, line, http.Visitor().Person) switch
+        {
+            { Saved: { } made } => Results.Created((string?)null, made),
+            { Result: Addition.TooMany } => Results.Problem(
+                $"There are {store.Most} invitations waiting, and there can't be more. Cancel one first.", statusCode: 409),
+            _ => await http.RefusalNow(),
+        };
     }
 
     private static async Task<IResult> Cancel(Guid? group, Guid id, HttpContext http, InvitationStore store) =>

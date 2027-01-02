@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Kitchen.Api;
 
 /// <summary>A group's rooms, the designs for them, and the products they use.</summary>
@@ -12,9 +14,8 @@ public static class Plans
         rooms.MapPost("/", async (Guid group, Room room, Store store) =>
         {
             if (Invalid(Validation.Check(room)) is { } problem) return problem;
-            return await store.AddRoom(group, room) is { } saved
-                ? Results.Created($"/api/groups/{group}/rooms/{saved.Id}", saved)
-                : Results.NotFound();
+            return Created(await store.AddRoom(group, room), saved => $"/api/groups/{group}/rooms/{saved.Id}",
+                Full("group", Store.MaxRooms, "rooms", "Delete a room first."));
         }).Produces<StoredRoom>(201).Needs(GroupRole.Edit);
         rooms.MapPut("/{id:guid}", async (Guid group, Guid id, Room room, Store store) =>
             Invalid(Validation.Check(room)) ?? Found(await store.ReplaceRoom(group, id, room))).Needs(GroupRole.Edit);
@@ -22,11 +23,11 @@ public static class Plans
             await store.DeleteRoom(group, id) ? Results.NoContent() : Results.NotFound()).Needs(GroupRole.Edit);
 
         rooms.MapGet("/{roomId:guid}/options", async (Guid group, Guid roomId, Store store) =>
-            await store.Room(group, roomId) is null ? Results.NotFound() : Results.Ok(await store.Options(group, roomId)))
+            await store.Room(group, roomId) is null ? Results.NotFound() : Results.Ok(store.Options(group, roomId)))
             .Needs(GroupRole.View).Agents(AgentScope.View);
         rooms.MapPost("/{roomId:guid}/options", async (Guid group, Guid roomId, DesignOption option, HttpContext http, Store store) =>
             Invalid(Validation.Check(option))
-            ?? (option.Locked == true && !http.Visitor().MayLock ? CannotLock() : Created(group, await store.AddOption(group, roomId, option))))
+            ?? (option.Locked == true && !http.Visitor().MayLock ? CannotLock() : CreatedOption(group, await store.AddOption(group, roomId, option))))
             .Needs(GroupRole.Edit).Agents(AgentScope.Edit);
 
         var options = api.MapGroup("/options").WithTags("Options");
@@ -46,7 +47,7 @@ public static class Plans
         {
             if (await store.Option(group, id) is not { } original) return Results.NotFound();
             var copy = original.Option with { Name = request.Name, Locked = null };
-            return Invalid(Validation.Check(copy)) ?? Created(group, await store.AddOption(group, original.RoomId, copy));
+            return Invalid(Validation.Check(copy)) ?? CreatedOption(group, await store.AddOption(group, original.RoomId, copy));
         }).Needs(GroupRole.Edit).Agents(AgentScope.Edit);
 
         var products = api.MapGroup("/products").WithTags("Products");
@@ -54,7 +55,8 @@ public static class Plans
         products.MapPost("/", async (Guid group, Product product, Store store) =>
         {
             if (Invalid(Validation.Check(product)) is { } problem) return problem;
-            return await store.AddProduct(group, product) is { } saved ? Results.Created((string?)null, saved) : Results.NotFound();
+            return Created(await store.AddProduct(group, product), _ => null,
+                Full("group", Store.MaxProducts, "products", "Delete a product first."));
         }).Produces<StoredProduct>(201).Needs(GroupRole.Edit).Agents(AgentScope.Edit);
         products.MapPut("/{id:guid}", async (Guid group, Guid id, Product product, Store store) =>
             Invalid(Validation.Check(product)) ?? Found(await store.ReplaceProduct(group, id, product)))
@@ -62,7 +64,7 @@ public static class Plans
         products.MapDelete("/{id:guid}", async (Guid group, Guid id, Store store) =>
             await store.DeleteProduct(group, id) ? Results.NoContent() : Results.NotFound()).Needs(GroupRole.Edit);
         // Reads what it can and saves nothing, so that you can check it first.
-        products.MapPost("/read", async (ReadRequest request, PageFetcher pages, CancellationToken cancel) =>
+        products.MapPost("/read", async (ReadRequest request, HttpContext http, PageFetcher pages, InHand inHand, CancellationToken cancel) =>
         {
             try
             {
@@ -71,6 +73,8 @@ public static class Plans
                 if (request.Text is { Length: > 0 } text) return Results.Ok(ProductReader.ReadText(text));
                 if (!Validation.IsWebAddress(request.Url))
                     return Results.Problem("Paste a link that starts with https://.", statusCode: 400);
+                using var turn = await inHand.Page(http.Visitor().Person, cancel);
+                if (turn is null) return Results.Problem("Too many pages are being read at once. Try again in a moment.", statusCode: 503);
                 var (html, address) = await pages.Fetch(new Uri(request.Url!), cancel);
                 return Results.Ok(ProductReader.ReadPage(html, address));
             }
@@ -90,8 +94,19 @@ public static class Plans
             ? Results.Problem($"\"{option.Option.Name}\" is locked. Copy it, or unlock it first.", statusCode: 409)
             : Results.NotFound();
 
-    private static IResult Created(Guid group, StoredOption? saved) =>
-        saved is null ? Results.NotFound() : Results.Created($"/api/groups/{group}/options/{saved.Id}", saved);
+    private static IResult CreatedOption(Guid group, Added<StoredOption> added) =>
+        Created(added, saved => $"/api/groups/{group}/options/{saved.Id}", Full("room", Store.MaxOptions, "designs", "Delete a design first."));
+
+    private static IResult Created<T>(Added<T> added, Func<T, string?> address, string full) where T : class => added switch
+    {
+        { Saved: { } saved } => Results.Created(address(saved), saved),
+        { Result: Addition.TooMany } => Results.Problem(full, statusCode: 409),
+        _ => Results.NotFound(),
+    };
+
+    /// <summary>Says that there are as many as there can be, and what to do about it.</summary>
+    public static string Full(string where, int most, string what, string instead) =>
+        string.Create(CultureInfo.InvariantCulture, $"This {where} has {most:N0} {what}, and can't have more. {instead}");
 
     private static IResult? Invalid(Dictionary<string, string[]> errors) =>
         errors.Count == 0 ? null : Results.ValidationProblem(errors);

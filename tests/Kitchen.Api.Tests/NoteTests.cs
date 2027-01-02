@@ -113,4 +113,155 @@ public class NoteTests(KitchenFactory factory) : IClassFixture<KitchenFactory>, 
         var response = await Put(Name("png"), new byte[20 * 1024 * 1024 + 1]);
         Assert.Equal(HttpStatusCode.RequestEntityTooLarge, response.StatusCode);
     }
+
+    /// <summary>A file that comes a little at a time, and only when the test says so.</summary>
+    private sealed class Slow(int says, int first) : HttpContent
+    {
+        private readonly TaskCompletionSource rest = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void SendTheRest() => rest.TrySetResult();
+
+        protected override async Task SerializeToStreamAsync(Stream to, TransportContext? context)
+        {
+            await to.WriteAsync(new byte[first]);
+            await to.FlushAsync();
+            await rest.Task;
+            await to.WriteAsync(new byte[says - first]);
+        }
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = says;
+            return true;
+        }
+    }
+
+    private static async Task<bool> Waits(Task asked)
+    {
+        await Task.WhenAny(asked, Task.Delay(300, Stop));
+        return !asked.IsCompleted;
+    }
+
+    [Fact]
+    public async Task Someone_can_send_2_files_at_once_and_more_wait()
+    {
+        Slow[] files = [new(2000, 10), new(2000, 10)];
+        var sent = files.Select(file => api.PutAsync($"notes/{Name("png")}?title=A&section=photos", file, Stop)).ToList();
+        try
+        {
+            Task<HttpResponseMessage> third = null!;
+            await KitchenFactory.Until(async () => await Waits(third = Put(Name(), [1])));
+            // Someone else isn't held up.
+            var other = (await factory.NewHousehold()).Client;
+            Assert.Equal(HttpStatusCode.OK, (await other.PutAsync($"notes/{Name()}?title=A&section=notes", new ByteArrayContent([1]), Stop)).StatusCode);
+
+            files[0].SendTheRest();
+            Assert.Equal(HttpStatusCode.OK, (await third).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await sent[0]).StatusCode);
+        }
+        finally
+        {
+            foreach (var file in files) file.SendTheRest();
+        }
+        Assert.Equal(HttpStatusCode.OK, (await sent[1]).StatusCode);
+    }
+
+    [Fact]
+    public async Task Someone_can_open_4_files_at_once_and_more_wait()
+    {
+        var name = Name("png");
+        // Too big for the test server to take all of it before someone reads it.
+        await Put(name, new byte[2_000_000]);
+        Task<HttpResponseMessage> Open() => api.GetAsync($"notes/{name}", HttpCompletionOption.ResponseHeadersRead, Stop);
+        var open = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Open()));
+        Assert.All(open, response => Assert.Equal(HttpStatusCode.OK, response.StatusCode));
+
+        var more = Enumerable.Range(0, 8).Select(_ => Open()).ToList();
+        Assert.All(await Task.WhenAll(more.Select(Waits)), Assert.True);
+
+        // All of them together, because those that wait don't get their turns in this order.
+        await Task.WhenAll(more.Concat(open.Select(Task.FromResult)).Select(async asked =>
+            Assert.Equal(2_000_000, (await (await asked).Content.ReadAsByteArrayAsync(Stop)).Length)));
+    }
+
+    private static KitchenFactory With(string inHand = "180", string wait = "00:00:30", string time = "00:05:00") => new()
+    {
+        Settings = { ["Limits:FilesInHand"] = inHand, ["Limits:Wait"] = wait, ["Limits:FileTime"] = time },
+    };
+
+    [Fact]
+    public async Task Everyones_files_share_the_space_and_one_that_waits_too_long_is_told()
+    {
+        await using var small = With(inHand: "3", wait: "00:00:00.5");
+        var (home, other) = ((await small.NewHousehold()).Client, (await small.NewHousehold()).Client);
+        // Sending 1.5 MB takes 2 MB.
+        var file = new Slow(1_500_000, 10);
+        var sent = home.PutAsync("notes/a.png?title=A&section=photos", file, Stop);
+        try
+        {
+            await KitchenFactory.Until(async () => await PutSmall(3_000_000) is HttpStatusCode.ServiceUnavailable);
+            // What fits doesn't wait.
+            Assert.Equal(HttpStatusCode.OK, await PutSmall(1000));
+        }
+        finally
+        {
+            file.SendTheRest();
+        }
+        Assert.Equal(HttpStatusCode.OK, (await sent).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, await PutSmall(3_000_000));
+
+        async Task<HttpStatusCode> PutSmall(int size) =>
+            (await other.PutAsync("notes/b.png?title=B&section=photos", new ByteArrayContent(new byte[size]), Stop)).StatusCode;
+    }
+
+    [Fact]
+    public async Task A_file_that_comes_too_slowly_is_given_up()
+    {
+        await using var quick = With(time: "00:00:00.5");
+        var home = (await quick.NewHousehold()).Client;
+        var file = new Slow(1000, 10);
+        var sent = home.PutAsync("notes/a.png?title=A&section=photos", file, Stop);
+        await Task.WhenAny(sent, Task.Delay(TimeSpan.FromSeconds(5), Stop));
+        file.SendTheRest();
+        var response = await sent;
+        Assert.Equal(HttpStatusCode.RequestTimeout, response.StatusCode);
+        Assert.Contains("took too long", await response.Content.ReadAsStringAsync(Stop));
+        Assert.Equal(HttpStatusCode.NotFound, (await home.GetAsync("notes/a.png", Stop)).StatusCode);
+    }
+
+    [Fact]
+    public async Task A_file_that_is_read_too_slowly_is_cut_off()
+    {
+        await using var quick = With(time: "00:00:00.5");
+        var home = (await quick.NewHousehold()).Client;
+        (await home.PutAsync("notes/a.png?title=A&section=photos", new ByteArrayContent(new byte[2_000_000]), Stop)).EnsureSuccessStatusCode();
+        using var open = await home.GetAsync("notes/a.png", HttpCompletionOption.ResponseHeadersRead, Stop);
+        await Task.Delay(1000, Stop);
+        await Assert.ThrowsAnyAsync<Exception>(() => open.Content.ReadAsByteArrayAsync(Stop));
+    }
+
+    [Theory]
+    [InlineData(10)]
+    [InlineData(100_000)]
+    [InlineData(5_000_000)]
+    public async Task A_file_takes_up_memory_only_as_it_arrives(int arrives)
+    {
+        var body = new MemoryStream(new byte[arrives]);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var receiving = Notes.Receive(body, 20 * 1024 * 1024, Stop);
+        // Nothing is waited for, so all of it was on this thread.
+        Assert.True(receiving.IsCompleted);
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, arrives * 6L + 100_000);
+        Assert.Equal(arrives, (await receiving).Length);
+    }
+
+    [Fact]
+    public async Task A_file_can_come_without_its_length()
+    {
+        var content = Enumerable.Range(0, 300_000).Select(i => (byte)i).ToArray();
+        var request = new HttpRequestMessage(HttpMethod.Put, "notes/a.png?title=A&section=photos") { Content = new ByteArrayContent(content) };
+        request.Headers.TransferEncodingChunked = true;
+        Assert.Equal(HttpStatusCode.OK, (await api.SendAsync(request, Stop)).StatusCode);
+        Assert.Equal(content, await api.GetByteArrayAsync("notes/a.png", Stop));
+    }
 }

@@ -120,8 +120,8 @@ public sealed class AccountStore(NpgsqlDataSource db, InvitationStore invitation
 
         if (!await Keep("people where id = $1 and deactivated_at is null", person)) return false;
         if (group is null) return true;
-        // The group goes before its members, as it does when it is deleted.
-        await Execute(new("select from groups where id = $1 for key share", connection), group);
+        // The group goes before its members, as it does when it is deleted. Those who add to it at once take turns.
+        await Execute(new("select from groups where id = $1 for no key update", connection), group);
         return await Keep("members where group_id = $1 and person_id = $2 and role in ('edit', 'owner')", group, person);
     }
 
@@ -224,7 +224,8 @@ public sealed class AccountStore(NpgsqlDataSource db, InvitationStore invitation
 
     /// <summary>
     /// Calls to Keycloak about one person take turns, and each looks again at what is saved by then. It isn't the person's
-    /// row that is locked, because deactivating them must never wait for Keycloak.
+    /// row that is locked, because deactivating them must never wait for Keycloak. A database connection is held for as
+    /// long as Keycloak takes to answer, which is fine for the few calls that an admin makes.
     /// </summary>
     private async Task TakeTurn(Guid person, Func<NpgsqlConnection, Task> call)
     {

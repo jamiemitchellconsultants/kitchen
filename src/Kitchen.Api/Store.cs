@@ -1,3 +1,4 @@
+using System.Data;
 using System.Text.Json;
 using Npgsql;
 using NpgsqlTypes;
@@ -10,6 +11,9 @@ namespace Kitchen.Api;
 /// </summary>
 public sealed class Store(NpgsqlDataSource db, JsonSerializerOptions json)
 {
+    /// <summary>The most that a group can have, and of designs, a room.</summary>
+    public const int MaxRooms = 50, MaxOptions = 200, MaxProducts = 1000, MaxNotes = 1000;
+
     public async Task Ping()
     {
         await using var command = db.CreateCommand("select 1");
@@ -23,15 +27,11 @@ public sealed class Store(NpgsqlDataSource db, JsonSerializerOptions json)
     public Task<StoredRoom?> Room(Guid group, Guid id) =>
         One("select id, updated_at, document from rooms where group_id = $1 and id = $2", ReadRoom, Id(group), Id(id));
 
-    // What is added to a group, or to a room, locks it. It then can't be deleted in between, and if it just was, nothing
-    // is added.
-
-    /// <summary>Returns null when there is no such group.</summary>
-    public Task<StoredRoom?> AddRoom(Guid group, Room room) =>
-        One("""
-            insert into rooms (group_id, id, document) select id, $2, $3 from groups where id = $1 for key share
-            returning id, updated_at, document
-            """, ReadRoom, Id(group), Id(Guid.CreateVersion7()), Document(room));
+    /// <summary>Saves nothing when there is no such group.</summary>
+    public Task<Added<StoredRoom>> AddRoom(Guid group, Room room) =>
+        Add(MaxRooms, "select id from groups where id = $1 for no key update", "select count(*) from rooms where group_id = $1", [Id(group)],
+            "insert into rooms (group_id, id, document) values ($1, $2, $3) returning id, updated_at, document",
+            ReadRoom, Id(group), Id(Guid.CreateVersion7()), Document(room));
 
     public Task<StoredRoom?> ReplaceRoom(Guid group, Guid id, Room room) =>
         One("""
@@ -42,21 +42,23 @@ public sealed class Store(NpgsqlDataSource db, JsonSerializerOptions json)
     public Task<bool> DeleteRoom(Guid group, Guid id) =>
         Delete("delete from rooms where group_id = $1 and id = $2", group, id);
 
-    public Task<List<StoredOption>> Options(Guid group, Guid roomId) =>
-        Query($"""
-            select id, room_id, updated_at, document from options where room_id = $2 and {InGroup} order by id
-            """, ReadOption, Id(group), Id(roomId));
+    /// <summary>Each design is read just before it is sent, because all of a room's can be too much to hold at once.</summary>
+    public async IAsyncEnumerable<StoredOption> Options(Guid group, Guid roomId)
+    {
+        foreach (var id in await Query($"select id from options where room_id = $2 and {InGroup} order by id", r => r.GetGuid(0), Id(group), Id(roomId)))
+            if (await Option(group, id) is { } option) yield return option;
+    }
 
     public Task<StoredOption?> Option(Guid group, Guid id) =>
         One($"select id, room_id, updated_at, document from options where id = $2 and {InGroup}",
             ReadOption, Id(group), Id(id));
 
-    /// <summary>Returns null when the group has no such room.</summary>
-    public Task<StoredOption?> AddOption(Guid group, Guid roomId, DesignOption option) =>
-        One("""
-            insert into options (id, room_id, document) select $2, id, $4 from rooms where group_id = $1 and id = $3 for key share
-            returning id, room_id, updated_at, document
-            """, ReadOption, Id(group), Id(Guid.CreateVersion7()), Id(roomId), Document(option));
+    /// <summary>Saves nothing when the group has no such room.</summary>
+    public Task<Added<StoredOption>> AddOption(Guid group, Guid roomId, DesignOption option) =>
+        Add(MaxOptions, "select id from rooms where group_id = $1 and id = $2 for no key update",
+            $"select count(*) from options where room_id = $2 and {InGroup}", [Id(group), Id(roomId)],
+            "insert into options (room_id, id, document) values ($1, $2, $3) returning id, room_id, updated_at, document",
+            ReadOption, Id(roomId), Id(Guid.CreateVersion7()), Document(option));
 
     /// <summary>
     /// Returns null when the option does not exist, or is locked and this would do more than unlock it. A page
@@ -82,12 +84,11 @@ public sealed class Store(NpgsqlDataSource db, JsonSerializerOptions json)
     public Task<List<StoredProduct>> Products(Guid group) =>
         Query("select id, updated_at, document from products where group_id = $1 order by id desc", ReadProduct, Id(group));
 
-    /// <summary>Returns null when there is no such group.</summary>
-    public Task<StoredProduct?> AddProduct(Guid group, Product product) =>
-        One("""
-            insert into products (group_id, id, document) select id, $2, $3 from groups where id = $1 for key share
-            returning id, updated_at, document
-            """, ReadProduct, Id(group), Id(Guid.CreateVersion7()), Document(product));
+    /// <summary>Saves nothing when there is no such group.</summary>
+    public Task<Added<StoredProduct>> AddProduct(Guid group, Product product) =>
+        Add(MaxProducts, "select id from groups where id = $1 for no key update", "select count(*) from products where group_id = $1", [Id(group)],
+            "insert into products (group_id, id, document) values ($1, $2, $3) returning id, updated_at, document",
+            ReadProduct, Id(group), Id(Guid.CreateVersion7()), Document(product));
 
     public Task<StoredProduct?> ReplaceProduct(Guid group, Guid id, Product product) =>
         One("""
@@ -110,23 +111,40 @@ public sealed class Store(NpgsqlDataSource db, JsonSerializerOptions json)
     public Task<List<StoredNote>> Notes(Guid group) =>
         Query($"select {NoteColumns} from notes where group_id = $1 order by name", ReadNote, Id(group));
 
-    public Task<NoteFile?> Note(Guid group, string name) =>
-        One("select content, updated_at from notes where group_id = $1 and name = $2",
-            r => new NoteFile(r.GetFieldValue<byte[]>(0), r.GetDateTime(1)), Id(group), Text(name));
+    /// <summary>In bytes.</summary>
+    public async Task<int?> NoteSize(Guid group, string name) =>
+        (await Query("select length(content) from notes where group_id = $1 and name = $2", r => (int?)r.GetInt32(0), Id(group), Text(name)))
+        .SingleOrDefault();
 
-    /// <summary>Returns null when the group's notes would come to more than the limit, in bytes, or there is no such group.</summary>
-    public async Task<StoredNote?> SaveNote(
-        Guid group, string name, string title, NoteSection section, bool outOfDate, byte[] content, long limit)
+    public async Task<NoteFile?> Note(Guid group, string name)
+    {
+        await using var command = db.CreateCommand("select updated_at, content from notes where group_id = $1 and name = $2");
+        command.Parameters.AddRange(new[] { Id(group), Text(name) });
+        // In order, or the whole row is kept in memory beside the file.
+        await using var reader = await command.ExecuteReaderAsync(CommandBehavior.SequentialAccess);
+        return await reader.ReadAsync() ? new(UpdatedAt: reader.GetDateTime(0), Content: await reader.GetFieldValueAsync<byte[]>(1)) : null;
+    }
+
+    /// <summary>
+    /// Saves nothing when there is no such group, or when its notes would be too many or come to more than the limit, in bytes.
+    /// </summary>
+    public async Task<Added<StoredNote>> SaveNote(
+        Guid group, string name, string title, NoteSection section, bool outOfDate, ReadOnlyMemory<byte> content, long limit)
     {
         await using var connection = await db.OpenConnectionAsync();
         await using var transaction = await connection.BeginTransactionAsync();
-        // Notes sent together take turns, so that they can't each find room for only one. Rooms can still be saved.
+        // Notes sent together take turns, so that they can't each find room for only one. Designs can still be saved.
         await using var turn = Command(connection, "select id from groups where id = $1 for no key update", Id(group));
-        if (await turn.ExecuteScalarAsync() is null) return null;
+        if (await turn.ExecuteScalarAsync() is null) return new(Addition.NoPlace);
 
-        await using var others = Command(connection,
-            "select coalesce(sum(length(content)), 0) from notes where group_id = $1 and name <> $2", Id(group), Text(name));
-        if ((long)(await others.ExecuteScalarAsync())! + content.Length > limit) return null;
+        await using (var others = Command(connection,
+            "select count(*), coalesce(sum(length(content)), 0)::bigint from notes where group_id = $1 and name <> $2", Id(group), Text(name)))
+        await using (var reader = await others.ExecuteReaderAsync())
+        {
+            await reader.ReadAsync();
+            if (reader.GetInt64(0) >= MaxNotes) return new(Addition.TooMany);
+            if (reader.GetInt64(1) + content.Length > limit) return new(Addition.TooBig);
+        }
 
         await using var save = Command(connection, $"""
             insert into notes (group_id, name, title, section, out_of_date, content) values ($1, $2, $3, $4, $5, $6)
@@ -141,12 +159,37 @@ public sealed class Store(NpgsqlDataSource db, JsonSerializerOptions json)
             saved = ReadNote(reader);
         }
         await transaction.CommitAsync();
-        return saved;
+        return new(Addition.Done, saved);
     }
 
     public async Task<bool> DeleteNote(Guid group, string name) =>
         await One("delete from notes where group_id = $1 and name = $2 returning name",
             r => r.GetString(0), Id(group), Text(name)) is not null;
+
+    /// <summary>
+    /// Adds something unless there are already as many as there can be. Whatever it belongs to is locked first. So two that
+    /// are added at once take turns, and it can't be deleted in between. Only a new query after that sees what was saved
+    /// while this one waited.
+    /// </summary>
+    private async Task<Added<T>> Add<T>(int most, string lockPlace, string count, NpgsqlParameter[] place,
+        string insert, Func<NpgsqlDataReader, T> read, params NpgsqlParameter[] values) where T : class
+    {
+        await using var connection = await db.OpenConnectionAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+        await using (var turn = Command(connection, lockPlace, place))
+            if (await turn.ExecuteScalarAsync() is null) return new(Addition.NoPlace);
+        await using (var there = Command(connection, count, [.. place.Select(p => p.Clone())]))
+            if ((long)(await there.ExecuteScalarAsync())! >= most) return new(Addition.TooMany);
+        T saved;
+        await using (var add = Command(connection, insert, values))
+        await using (var reader = await add.ExecuteReaderAsync())
+        {
+            await reader.ReadAsync();
+            saved = read(reader);
+        }
+        await transaction.CommitAsync();
+        return new(Addition.Done, saved);
+    }
 
     private async Task<List<T>> Query<T>(string sql, Func<NpgsqlDataReader, T> read, params NpgsqlParameter[] parameters)
     {
@@ -196,3 +239,8 @@ public sealed class Store(NpgsqlDataSource db, JsonSerializerOptions json)
 }
 
 public record NoteFile(byte[] Content, DateTime UpdatedAt);
+
+/// <summary>What came of adding something. There is no place for it when what it belongs to isn't there.</summary>
+public enum Addition { Done, NoPlace, TooMany, TooBig }
+
+public record Added<T>(Addition Result, T? Saved = null) where T : class;

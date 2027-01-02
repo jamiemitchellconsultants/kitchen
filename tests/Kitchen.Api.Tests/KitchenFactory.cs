@@ -30,8 +30,6 @@ public record Household(Guid Group, Guid Owner, HttpClient Client);
 /// <summary>Runs the real API against the PostgreSQL in ConnectionStrings__Kitchen, with made-up people signed in.</summary>
 public class KitchenFactory : WebApplicationFactory<Program>
 {
-    private static readonly WebApplicationFactoryClientOptions Plain = new() { AllowAutoRedirect = false, HandleCookies = false };
-
     public Dictionary<string, string> Settings { get; } = new()
     {
         ["SignIn:Authority"] = KeycloakStandIn.Realm,
@@ -39,6 +37,8 @@ public class KitchenFactory : WebApplicationFactory<Program>
         ["SignIn:AgentAudience"] = KeycloakStandIn.AgentAudience,
         // Never, unless a test asks for it.
         ["CleanUp:Every"] = Timeout.InfiniteTimeSpan.ToString(),
+        // Every test shares the admins' list, and what earlier runs left on it.
+        ["Limits:Invitations"] = int.MaxValue.ToString(),
     };
 
     public KeycloakStandIn Keycloak { get; } = new();
@@ -53,6 +53,9 @@ public class KitchenFactory : WebApplicationFactory<Program>
     /// it, the API is given the stand-in's.
     /// </summary>
     public HttpMessageHandler? AgentKeys { get; init; }
+
+    /// <summary>Answers in place of every shop's site. Set before the first request.</summary>
+    public HttpMessageHandler? Shops { get; init; }
 
     /// <summary>Nobody can sign in, because Keycloak doesn't answer the API. Set before the first request.</summary>
     public bool KeycloakIsAway { get; init; }
@@ -73,6 +76,7 @@ public class KitchenFactory : WebApplicationFactory<Program>
         builder.ConfigureTestServices(services =>
         {
             if (Clock is not null) services.AddSingleton(Clock);
+            if (Shops is not null) services.AddSingleton(new PageFetcher(Shops));
             services.AddSingleton(OtherKeycloakAdmin ?? KeycloakAdmin);
             services.Configure<OpenIdConnectOptions>(SignIn.Keycloak, options =>
             {
@@ -103,10 +107,10 @@ public class KitchenFactory : WebApplicationFactory<Program>
         return Inside(group, As(person));
     }
 
-    public HttpClient Nobody() => CreateClient(Plain);
+    public HttpClient Nobody() => CreateClient(Options(handleCookies: false));
 
     /// <summary>A browser that keeps its cookies, on a page of this site. Nobody is signed in yet.</summary>
-    public HttpClient Browser() => OnThisSite(CreateClient(new() { AllowAutoRedirect = false }));
+    public HttpClient Browser() => OnThisSite(CreateClient(Options(handleCookies: true)));
 
     /// <summary>Signs in through the stand-in for Keycloak. Gives what the API answers when the browser comes back.</summary>
     public async Task<HttpResponseMessage> SignInAs(HttpClient browser, Guid person, string name = "Made-up person",
@@ -207,6 +211,10 @@ public class KitchenFactory : WebApplicationFactory<Program>
         late.CancelAfter(TimeSpan.FromSeconds(10));
         while (!await done()) await Task.Delay(5, late.Token);
     }
+
+    // On the real web server, the address is known only once it has started.
+    private WebApplicationFactoryClientOptions Options(bool handleCookies) =>
+        new() { AllowAutoRedirect = false, HandleCookies = handleCookies, BaseAddress = ClientOptions.BaseAddress };
 
     private static HttpClient OnThisSite(HttpClient client)
     {

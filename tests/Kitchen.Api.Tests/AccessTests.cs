@@ -287,7 +287,7 @@ public partial class AccessTests(KitchenFactory factory) : IClassFixture<Kitchen
         foreach (var list in new[] { "rooms", "products", "notes" })
             Assert.Empty((await b.Client.GetFromJsonAsync<JsonArray>(list, Stop))!);
         // The API looks for the room first, which would hide a list that forgot the group.
-        Assert.Empty(await factory.Services.GetRequiredService<Store>().Options(b.Group, things.Room));
+        Assert.Empty(await factory.Services.GetRequiredService<Store>().Options(b.Group, things.Room).ToListAsync(Stop));
         // By name inside A's own address, which is where A's note can be written to.
         await Missing(PutNote(KitchenFactory.Inside(a.Group, factory.As(b.Owner)), things.Note, "Theirs"u8.ToArray()));
 
