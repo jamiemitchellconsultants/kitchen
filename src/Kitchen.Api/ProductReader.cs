@@ -1,12 +1,9 @@
-using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using AngleSharp.Dom;
 using AngleSharp.Html.Parser;
-using AngleSharp.Html.Parser.Tokens.Struct;
-using AngleSharp.Text;
 
 namespace Kitchen.Api;
 
@@ -25,108 +22,21 @@ public static partial class ProductReader
     /// <summary>The most text that is read, in characters.</summary>
     public const int MaxText = 500_000;
 
-    // Large shop pages have about 10,000 elements. Each takes about 1 KB of memory, however short it is in the page.
-    private const int MaxElements = 30_000;
-    private const int MaxTokens = 200_000;
-
-    // Browsers stop at 512.
-    private const int MaxDepth = 500;
-
-    private static readonly TimeSpan MaxTime = TimeSpan.FromSeconds(3);
-
-    /// <summary>Throws a <see cref="PageException"/> when the page is too much to read.</summary>
-    public static ProductDetails ReadPage(Stream html, Uri address) => InTime(() => Read(Parse(html), address));
-
     /// <summary>
-    /// Reads the text of a page, as copied from a browser. It can't tell which line is the name. Throws a
-    /// <see cref="PageException"/> when the text is too much to read.
+    /// Only for <see cref="PageReader"/>'s own process. A page can make the parser run for ever, fill the memory or end the
+    /// process, so never call this anywhere else.
     /// </summary>
-    public static ProductDetails ReadText(string text) => InTime(() => Wording(text));
-
-    internal static ProductDetails InTime(Func<ProductDetails> read)
+    public static ProductDetails ReadPage(Stream html, Uri address)
     {
-        try
-        {
-            return read();
-        }
-        catch (RegexMatchTimeoutException e)
-        {
-            throw TooMuch(e);
-        }
-    }
-
-    private static PageException TooMuch(Exception? why = null) => new("That page couldn't be read. Type the details in yourself.", why);
-
-    /// <summary>
-    /// The page without what only changes how it looks. It stops at a page that is far larger or deeper than a shop's,
-    /// because the time and memory that AngleSharp needs can grow much faster than the page.
-    /// </summary>
-    private static Document Parse(Stream html)
-    {
-        var started = Stopwatch.GetTimestamp();
-        var (elements, tokens) = (0, 0);
-        IElement? last = null;
-        void CheckTime()
-        {
-            if (Stopwatch.GetElapsedTime(started) > MaxTime) throw TooMuch();
-        }
-
-        var options = new HtmlParserOptions
-        {
-            SkipComments = true,
-            ShouldEmitAttribute = (ref StructHtmlToken tag, ReadOnlyMemory<char> name) =>
-            {
-                CheckTime();
-                return tag.Name.ToString() switch
-                {
-                    "meta" => name.Span is "name" or "property" or "content" or "charset" or "http-equiv",
-                    "script" => name.Span is "type",
-                    _ => false,
-                };
-            },
-            OnCreated = (element, _) =>
-            {
-                if (++elements > MaxElements) throw TooMuch();
-                // The one before is in its place by now, and this one isn't.
-                var depth = 0;
-                for (INode? node = last; node is not null; node = node.Parent)
-                    if (++depth > MaxDepth) throw TooMuch();
-                last = element;
-            },
-        };
-        using var source = new TextSource(html);
-        return new HtmlParser(options).ParseDocument<Document, Element>(source, (ref StructHtmlToken token, TokenConsumer build) =>
-        {
-            if (++tokens > MaxTokens) throw TooMuch();
-            CheckTime();
-            if (token.Type is HtmlTokenType.StartTag or HtmlTokenType.EndTag && PlainName(token.Name.ToString()) is { } plain) token.Name = plain;
-            build(ref token);
-            return TokenConsumptionResult.Continue;
-        });
-    }
-
-    /// <summary>
-    /// What to call the elements that HTML opens again in every later paragraph if they aren't closed, which makes a small
-    /// page huge. By another name they stay where they are. Returns null for any other element.
-    /// </summary>
-    private static string? PlainName(string name) => name switch
-    {
-        "a" or "b" or "em" or "font" or "i" or "small" or "strong" => "span",
-        "big" or "code" or "nobr" or "s" or "strike" or "tt" or "u" => "x-plain",
-        _ => null,
-    };
-
-    private static ProductDetails Read(Document page, Uri address)
-    {
+        var page = new HtmlParser().ParseDocument(html);
         var product = new ProductDetails(Url: address.AbsoluteUri);
         var listed = new StringBuilder();
 
         foreach (var script in page.QuerySelectorAll("script[type='application/ld+json']"))
         {
-            if (script.TextContent is not { Length: <= MaxText } data) continue;
             try
             {
-                using var json = JsonDocument.Parse(data,
+                using var json = JsonDocument.Parse(script.TextContent,
                     new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
                 if (FindProduct(json.RootElement) is not { } found) continue;
                 product = Merge(product, FromData(found, listed));
@@ -146,10 +56,28 @@ public static partial class ProductReader
             Price: currency is null or "GBP" ? Money(Meta("product:price:amount") ?? Meta("og:price:amount")) : null,
             Image: Meta("og:image")));
 
-        product = Merge(product, Sizes(OneSpace(listed.ToString(0, Math.Min(listed.Length, MaxText)), keepLines: true)));
+        product = Merge(product, Sizes(OneSpace(listed.ToString(), keepLines: true)));
         product = Merge(product, Wording(page.Body is { } body ? TextOf(body) : ""));
         product = Merge(product, WidthFromName(product.Name));
         return product with { Image = WebAddress(product.Image, address) };
+    }
+
+    /// <summary>
+    /// Reads the text of a page, as copied from a browser. It can't tell which line is the name. Throws a
+    /// <see cref="PageException"/> when the text is too much to read.
+    /// </summary>
+    public static ProductDetails ReadText(string text) => InTime(() => Wording(text));
+
+    internal static ProductDetails InTime(Func<ProductDetails> read)
+    {
+        try
+        {
+            return read();
+        }
+        catch (RegexMatchTimeoutException e)
+        {
+            throw PageException.CannotRead(e);
+        }
     }
 
     private static ProductDetails Wording(string text)
@@ -286,10 +214,10 @@ public static partial class ProductReader
         while (text.Length < MaxText && left.TryPop(out var node))
         {
             if (node is null) text.Append('\n');
-            else if (node is IText t) text.Append(OneSpace(t.Data.AsSpan(0, Math.Min(t.Data.Length, MaxText))));
+            else if (node is IText t) text.Append(OneSpace(t.Data));
             else if (node is IElement e && e.LocalName is not ("script" or "style" or "noscript" or "template" or "svg"))
             {
-                if (e.LocalName is not ("span" or "sup" or "sub"))
+                if (e.LocalName is not ("span" or "b" or "strong" or "em" or "i" or "a" or "sup" or "sub" or "small" or "font"))
                 {
                     text.Append('\n');
                     left.Push(null);
@@ -309,7 +237,7 @@ public static partial class ProductReader
     /// The text with one space, or one line break, in place of each run of blank space. The patterns below rely on that:
     /// two parts of a pattern that could share a long run would try every way to.
     /// </summary>
-    private static string OneSpace(ReadOnlySpan<char> text, bool keepLines = false)
+    private static string OneSpace(string text, bool keepLines = false)
     {
         var tidy = new StringBuilder(text.Length);
         for (var i = 0; i < text.Length; i++)
@@ -349,7 +277,7 @@ public static partial class ProductReader
 
     private static string? Tidy(string? name)
     {
-        name = OneSpace(name.AsSpan(0, Math.Min(name?.Length ?? 0, MaxText))).Trim();
+        name = OneSpace(name ?? "").Trim();
         return name.Length == 0 ? null : name.Length <= 200 ? name : name[..200].TrimEnd();
     }
 

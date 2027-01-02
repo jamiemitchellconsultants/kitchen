@@ -100,42 +100,6 @@ public class ProductReaderTests
         await Task.Run(read, TestContext.Current.CancellationToken).WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
     [Theory]
-    [InlineData("<div>", 100_000)]
-    [InlineData("<span>", 100_000)]
-    [InlineData("<b>", 100_000)]
-    [InlineData("<table><tr><td>", 100_000)]
-    [InlineData("<svg><g>", 100_000)]
-    [InlineData("<p>x", 200_000)]
-    [InlineData("x<br>", 200_000)]
-    [InlineData("<!---->", 400_000)]
-    public async Task Gives_up_on_a_page_that_no_shop_would_make(string part, int times)
-    {
-        var html = Times(part, times);
-        var e = await Assert.ThrowsAsync<PageException>(() => Soon(() => Read(html)));
-        Assert.Contains("couldn't be read", e.Message);
-    }
-
-    [Fact]
-    public async Task Reads_a_large_page_with_a_lot_left_open()
-    {
-        // A browser opens each of these again in every paragraph that follows.
-        var open = string.Concat(Enumerable.Range(0, 400).Select(i => $"<font name=a{i}>"));
-        var p = await Soon(() => Read($"<p>{open}{Times("<p>x", 10_000)}<p>Width: 60 cm"));
-        Assert.Equal(600, p.Width);
-    }
-
-    [Fact]
-    public async Task Reads_a_page_as_deep_as_a_browser_allows() =>
-        Assert.Equal(600, (await Soon(() => Read($"{Times("<div>", 400)}Width: 60 cm"))).Width);
-
-    [Fact]
-    public async Task Reads_a_tag_with_a_great_many_attributes()
-    {
-        var many = string.Concat(Enumerable.Range(0, 100_000).Select(i => $" a{i}"));
-        Assert.Equal(600, (await Soon(() => Read($"<div{many}>Width: 60 cm</div>"))).Width);
-    }
-
-    [Theory]
     [InlineData(" ")]
     [InlineData("\n")]
     [InlineData(" \n")]

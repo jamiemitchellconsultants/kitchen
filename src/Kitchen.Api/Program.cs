@@ -5,6 +5,9 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.Options;
 using Npgsql;
 
+// Before anything else, because reading a page needs none of it.
+if (args is [PageReader.Mode]) return PageReader.Run();
+
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.ConfigureHttpJsonOptions(options =>
@@ -46,6 +49,7 @@ builder.Services.AddSingleton<IKeycloak, Keycloak>();
 builder.Services.AddHostedService<CleanUp>();
 
 builder.Services.AddSingleton<PageFetcher>();
+builder.Services.AddSingleton<PageReader>();
 builder.Services.AddSingleton<InHand>();
 
 builder.AddSignIn();
@@ -55,7 +59,7 @@ builder.Services.AddAuthorizationBuilder()
 builder.Services.AddRateLimiter(options =>
 {
     options.AddPolicy(Access.ReadingLinks, http => RateLimitPartition.GetFixedWindowLimiter(http.Visitor().Person,
-        _ => new FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromMinutes(1) }));
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = InHand.MostLinks, Window = TimeSpan.FromMinutes(1) }));
     options.RejectionStatusCode = 429;
     options.OnRejected = async (context, _) => await Results
         .Problem("You've read a lot of products in the last minute. Wait a minute and try again.", statusCode: 429)
@@ -110,5 +114,6 @@ admin.MapHouseholdInvitations();
 
 app.CheckPaths();
 app.Run();
+return 0;
 
 public partial class Program;

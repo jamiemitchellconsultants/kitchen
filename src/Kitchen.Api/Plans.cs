@@ -64,7 +64,7 @@ public static class Plans
         products.MapDelete("/{id:guid}", async (Guid group, Guid id, Store store) =>
             await store.DeleteProduct(group, id) ? Results.NoContent() : Results.NotFound()).Needs(GroupRole.Edit);
         // Reads what it can and saves nothing, so that you can check it first.
-        products.MapPost("/read", async (ReadRequest request, HttpContext http, PageFetcher pages, InHand inHand, CancellationToken cancel) =>
+        products.MapPost("/read", async (ReadRequest request, HttpContext http, PageFetcher pages, PageReader reader, InHand inHand, CancellationToken cancel) =>
         {
             try
             {
@@ -76,7 +76,7 @@ public static class Plans
                 using var turn = await inHand.Page(http.Visitor().Person, cancel);
                 if (turn is null) return Results.Problem("Too many pages are being read at once. Try again in a moment.", statusCode: 503);
                 var (html, address) = await pages.Fetch(new Uri(request.Url!), cancel);
-                return Results.Ok(ProductReader.ReadPage(html, address));
+                return Results.Ok(await reader.Read(html, address, cancel));
             }
             catch (PageException e)
             {

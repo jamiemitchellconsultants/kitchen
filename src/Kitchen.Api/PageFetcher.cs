@@ -3,8 +3,11 @@ using System.Net.Sockets;
 
 namespace Kitchen.Api;
 
-/// <summary>Why a page couldn't be fetched, in words to show the user.</summary>
-public sealed class PageException(string message, Exception? inner = null) : Exception(message, inner);
+/// <summary>Why a page couldn't be fetched or read, in words to show the user.</summary>
+public sealed class PageException(string message, Exception? inner = null) : Exception(message, inner)
+{
+    public static PageException CannotRead(Exception? inner = null) => new("That page couldn't be read. Type the details in yourself.", inner);
+}
 
 /// <summary>
 /// Fetches one product page when asked. It only talks to public web servers, so that a link, or a redirect
