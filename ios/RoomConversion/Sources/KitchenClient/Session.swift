@@ -50,7 +50,8 @@ public actor Session {
         get throws { try store.read() != nil }
     }
 
-    /// Ends a sign-in by trading its code for tokens. If that fails, whoever was signed in still is.
+    /// Ends a sign-in by trading its code for tokens. If that fails, whoever was signed in still is. Otherwise their sign-in
+    /// is ended at Keycloak too, if it can be, without waiting for that.
     public func finish(_ request: SignInRequest, code: String) async throws {
         let asked = now()
         let failed = KitchenError.refused("The sign-in didn't finish. Try again.")
@@ -58,15 +59,23 @@ public actor Session {
             "grant_type": "authorization_code", "code": code, "code_verifier": request.verifier.value,
             "redirect_uri": SignInRequest.returnAddress,
         ]), let refresh = tokens.refresh_token else { throw failed }
-        try stored { try store.save(refresh) }
+        let earlier = try stored {
+            let earlier = try store.read()
+            try store.save(refresh)
+            return earlier
+        }
         replaceSignIn(with: Access(token: Secret(tokens.access_token), ends: asked + tokens.expires_in))
+        if let earlier { Task { await end(earlier) } }
     }
 
     /// Ends it at Keycloak if it can, and always on the phone.
     public func signOut() async {
         let refresh = try? store.read()
         forget()
-        guard let refresh else { return }
+        if let refresh { await end(refresh) }
+    }
+
+    private func end(_ refresh: String) async {
         _ = try? await reach(form("logout", ["refresh_token": refresh]))
     }
 

@@ -44,6 +44,21 @@ private func signedIn(
     #expect(await web.toKitchen.map(\.token) == ["Bearer access-0"])
 }
 
+@Test(arguments: [true, false])
+func someoneElseSigningInEndsTheEarlierSignIn(_ canEnd: Bool) async throws {
+    let (session, web, shelf, _) = try await signedIn { request in
+        if request.isForSigningOut { if canEnd { return .init(204) } else { throw URLError(.networkConnectionLost) } }
+        return request.isForTokens ? tokens("access-other", refresh: "refresh-other") : .init(200)
+    }
+    try await session.finish(SignInRequest(site: site), code: "other")
+    #expect(try shelf.read() == "refresh-other")
+    _ = try await session.send(ask)
+    #expect(await web.toKitchen.map(\.token) == ["Bearer access-other"])
+    for _ in 0..<200 where await !web.requests.contains(where: \.isForSigningOut) { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(await web.requests.filter(\.isForSigningOut).map(\.form)
+        == [["client_id": "kitchen-scanner", "refresh_token": "refresh-0"]])
+}
+
 @Test func withoutASignInNothingIsSent() async throws {
     let web = StandIn { _ in .init(200) }
     let session = Session(site: site, store: Shelf(), web: web, now: { Date() })
