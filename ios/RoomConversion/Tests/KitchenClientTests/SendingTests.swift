@@ -131,7 +131,7 @@ private func object(_ data: Data?) throws -> NSDictionary {
     (403, #"{"detail":"You can look at this kitchen, but not change it."}"#, .notAllowed("You can look at this kitchen, but not change it.")),
     (403, "", .notAllowed("You can't do this in Kitchen.")),
     (400, #"{"title":"Invalid","errors":{"openings[0]":["Too wide.","Too high."],"name":["Empty."]}}"#,
-     .refused("name: Empty.\nopenings[0]: Too wide. Too high.")),
+     .refused("Name: Empty.\nWindow on wall 0: Too wide. Too high.")),
     (429, #"{"detail":"Wait a minute."}"#, .refused("Wait a minute.")),
     (502, "<html>", .refused("Kitchen answered with error 502.")),
     (200, "<html>", .refused("Something answered at Kitchen's address, but it isn't Kitchen.")),
@@ -139,6 +139,38 @@ private func object(_ data: Data?) throws -> NSDictionary {
 func whatARefusalMeans(_ status: Int, _ body: String, _ expected: KitchenError) async {
     let (api, _) = api { _ in .init(status, body) }
     await #expect(throws: expected) { try await api.update(roomID, exampleRoom, seen: then, in: family.id) }
+}
+
+/// The words that Validation.cs uses, under the headings that the form has.
+@Test(arguments: [
+    (["openings[1].height": ["Reaches above the ceiling."]], "Door on wall 2, height: Reaches above the ceiling."),
+    (["openings[1].offset": ["Must not be negative."]], "Door on wall 2, from start of wall: Must not be negative."),
+    (["openings[0].sill": ["Must not be negative."]], "Window on wall 0, height above floor: Must not be negative."),
+    (["openings[1]": ["Overlaps openings[0]."]], "Door on wall 2: Overlaps the window on wall 0."),
+    (["ceilingHeight": ["Must be above 0."]], "Ceiling height: Must be above 0."),
+    (["corners": ["Walls must not cross, touch or have zero length."]], "Measurements: Walls must not cross, touch or have zero length."),
+    (["corners[2].x": ["Too far."]], "Measurements: Too far."),
+    (["services[1].height": ["Must not be negative."]], "Waste: Must not be negative."),
+    // What isn't on the form.
+    (["seen": ["Not a time."]], "Not a time."),
+    (["openings[7].width": ["Too wide."], "services[9].x": ["Too far."], "$.corners": ["Not a number."]], "Not a number.\nToo far.\nToo wide."),
+    (["openings[1]": ["Overlaps openings[7]."]], "Door on wall 2: Overlaps another opening."),
+    // In the form's order.
+    (["openings[1].width": ["B."], "openings[0].width": ["A."], "corners": ["C."], "name": ["N."]],
+     "Name: N.\nMeasurements: C.\nWindow on wall 0, width: A.\nDoor on wall 2, width: B."),
+] as [([String: [String]], String)])
+func aRefusalUsesTheFormsOwnWords(_ errors: [String: [String]], _ expected: String) async throws {
+    let body = String(decoding: try JSONEncoder().encode(["errors": errors]), as: UTF8.self)
+    let (api, _) = api { _ in .init(400, body) }
+    await #expect(throws: KitchenError.refused(expected)) { try await api.add(exampleRoom, id: roomID, to: family.id) }
+}
+
+/// An update keeps Kitchen's services, which needn't be the phone's.
+@Test func aRefusedUpdateDoesntNameThePhonesServices() async {
+    let (api, _) = api { _ in .init(400, #"{"errors":{"services[1].height":["Must not be negative."]}}"#) }
+    await #expect(throws: KitchenError.refused("Must not be negative.")) {
+        try await api.update(roomID, exampleRoom, seen: then, in: family.id)
+    }
 }
 
 @Test func theExampleRoomIsTheSample() throws {

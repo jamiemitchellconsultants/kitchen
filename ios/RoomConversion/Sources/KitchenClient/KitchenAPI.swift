@@ -95,20 +95,26 @@ public struct KitchenAPI: Sendable {
     /// Adds a room under an id that the app chose. To try again, use the same id: Kitchen gives back the room it has, or
     /// answers `taken` if that is no longer the same.
     public func add(_ room: Room, id: UUID, to group: UUID) async throws -> StoredRoom {
-        try await request("POST", rooms(group).appending(queryItems: [URLQueryItem(name: "id", value: id.uuidString)]), room)
+        try await request("POST", rooms(group).appending(queryItems: [URLQueryItem(name: "id", value: id.uuidString)]), room, about: room)
     }
 
     /// Updates a room from a corrected scan, if it is still as it was at `seen`.
     public func update(_ id: UUID, _ room: Room, seen: String, in group: UUID) async throws -> StoredRoom {
-        try await request("PUT", rooms(group).appending(path: "\(id.uuidString)/scan"), Scan(
-            name: room.name, ceilingHeight: room.ceilingHeight, corners: room.corners, openings: room.openings, seen: seen))
+        // Kitchen checks the room with its own services, which the phone doesn't know.
+        var scan = room
+        scan.services = []
+        return try await request("PUT", rooms(group).appending(path: "\(id.uuidString)/scan"), Scan(
+            name: room.name, ceilingHeight: room.ceilingHeight, corners: room.corners, openings: room.openings, seen: seen), about: scan)
     }
 
     private func rooms(_ group: UUID) -> URL {
         site.kitchen.appending(path: "api/groups/\(group.uuidString)/rooms")
     }
 
-    private func request<Answer: Decodable>(_ method: String, _ url: URL, _ body: (any Encodable)? = nil) async throws -> Answer {
+    /// The room is what the request is about, to say what Kitchen has against it.
+    private func request<Answer: Decodable>(
+        _ method: String, _ url: URL, _ body: (any Encodable)? = nil, about room: Room? = nil
+    ) async throws -> Answer {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: requestTimeout)
         request.httpMethod = method
         if let body {
@@ -116,20 +122,20 @@ public struct KitchenAPI: Sendable {
             request.httpBody = try JSONEncoder().encode(body)
         }
         let (data, response) = try await session.send(request)
-        guard (200..<300).contains(response.statusCode) else { throw Self.refusal(response.statusCode, data) }
+        guard (200..<300).contains(response.statusCode) else { throw Self.refusal(response.statusCode, data, room) }
         guard let answer = try? JSONDecoder().decode(Answer.self, from: data) else {
             throw KitchenError.refused("Something answered at Kitchen's address, but it isn't Kitchen.")
         }
         return answer
     }
 
-    private static func refusal(_ status: Int, _ data: Data) -> KitchenError {
+    private static func refusal(_ status: Int, _ data: Data, _ room: Room?) -> KitchenError {
         let problem = try? JSONDecoder().decode(Problem.self, from: data)
         if status == 404 { return .gone }
         if status == 403 { return .notAllowed(problem?.detail ?? "You can't do this in Kitchen.") }
         if status == 409, problem?.code == nil { return .taken(problem?.detail ?? "Kitchen can't save this room.") }
         if status == 409, problem?.code == "changed", let at = problem?.changedAt { return .changed(at: at) }
-        let fields = (problem?.errors ?? [:]).sorted { $0.key < $1.key }.map { "\($0.key): \($0.value.joined(separator: " "))" }
-        return .refused(fields.isEmpty ? problem?.detail ?? "Kitchen answered with error \(status)." : fields.joined(separator: "\n"))
+        if let errors = problem?.errors, !errors.isEmpty { return .refused(words(for: errors, about: room)) }
+        return .refused(problem?.detail ?? "Kitchen answered with error \(status).")
     }
 }
