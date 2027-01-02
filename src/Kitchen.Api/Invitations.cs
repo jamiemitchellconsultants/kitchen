@@ -17,14 +17,14 @@ public static class Invitations
     public static void MapInvitations(this RouteGroupBuilder api)
     {
         var invitations = api.MapGroup("/invitations").PeopleOnly().WithTags("Invitations");
-        invitations.MapGet("/", (Guid group, Cursor? after, AccountStore accounts) => accounts.Invitations(group, after))
+        invitations.MapGet("/", (Guid group, Cursor? after, InvitationStore store) => store.Invitations(group, after))
             .Needs(GroupRole.Edit);
-        invitations.MapPost("/", async (Guid group, InviteRequest asked, HttpContext http, AccountStore accounts) =>
+        invitations.MapPost("/", async (Guid group, InviteRequest asked, HttpContext http, InvitationStore store) =>
             asked.Role == GroupRole.Owner
                 ? Results.Problem("You can invite someone to view or to edit, but not to own the group.", statusCode: 400)
-                : await Invite(group, asked.Role, asked.Label, http, accounts))
+                : await Invite(group, asked.Role, asked.Label, http, store))
             .Produces<NewInvitation>(201).Needs(GroupRole.Edit);
-        invitations.MapDelete("/{id:guid}", (Guid group, Guid id, AccountStore accounts) => Cancel(group, id, accounts))
+        invitations.MapDelete("/{id:guid}", (Guid group, Guid id, InvitationStore store) => Cancel(group, id, store))
             .Needs(GroupRole.Edit);
     }
 
@@ -32,10 +32,10 @@ public static class Invitations
     public static void MapHouseholdInvitations(this RouteGroupBuilder admin)
     {
         var invitations = admin.MapGroup("/invitations").WithTags("Admin");
-        invitations.MapGet("/", (Cursor? after, AccountStore accounts) => accounts.Invitations(null, after));
-        invitations.MapPost("/", (InviteHouseholdRequest asked, HttpContext http, AccountStore accounts) =>
-            Invite(null, null, asked.Label, http, accounts)).Produces<NewInvitation>(201);
-        invitations.MapDelete("/{id:guid}", (Guid id, AccountStore accounts) => Cancel(null, id, accounts));
+        invitations.MapGet("/", (Cursor? after, InvitationStore store) => store.Invitations(null, after));
+        invitations.MapPost("/", (InviteHouseholdRequest asked, HttpContext http, InvitationStore store) =>
+            Invite(null, null, asked.Label, http, store)).Produces<NewInvitation>(201);
+        invitations.MapDelete("/{id:guid}", (Guid id, InvitationStore store) => Cancel(null, id, store));
     }
 
     /// <summary>What someone who was sent a link does with it.</summary>
@@ -43,12 +43,12 @@ public static class Invitations
     {
         var invitations = app.MapGroup("/api/invitations").PeopleOnly().WithTags("Invitations");
         // A POST, so that the token stays out of the address.
-        invitations.MapPost("/look", (LookRequest asked, AccountStore accounts) => accounts.Look(Secrets.Hash(asked.Token)))
+        invitations.MapPost("/look", (LookRequest asked, InvitationStore store) => store.Look(Secrets.Hash(asked.Token)))
             .AllowAnonymous();
-        invitations.MapPost("/accept", async (AcceptRequest asked, HttpContext http, AccountStore accounts) =>
+        invitations.MapPost("/accept", async (AcceptRequest asked, HttpContext http, InvitationStore store) =>
         {
             var groupName = Groups.OneLine(asked.GroupName ?? "") is { Length: > 0 } name ? name : null;
-            return await accounts.Accept(Secrets.Hash(asked.Token), http.Visitor(), groupName) switch
+            return await store.Accept(Secrets.Hash(asked.Token), http.Visitor(), groupName) switch
             {
                 null => Results.Unauthorized(),
                 { Group: { } group } => Results.Ok(new Joined(group)),
@@ -63,13 +63,13 @@ public static class Invitations
         static IResult Dead(string why) => Results.Problem(why, statusCode: 409);
     }
 
-    private static async Task<IResult> Invite(Guid? group, GroupRole? role, string? label, HttpContext http, AccountStore accounts) =>
+    private static async Task<IResult> Invite(Guid? group, GroupRole? role, string? label, HttpContext http, InvitationStore store) =>
         Groups.OneLine(label ?? "") is { } line
-            ? Results.Created((string?)null, await accounts.Invite(group, role, line, http.Visitor().Person))
+            ? Results.Created((string?)null, await store.Invite(group, role, line, http.Visitor().Person))
             : Results.Problem("The label must be one line of up to 100 characters.", statusCode: 400);
 
-    private static async Task<IResult> Cancel(Guid? group, Guid id, AccountStore accounts) =>
-        await accounts.CancelInvitation(group, id) switch
+    private static async Task<IResult> Cancel(Guid? group, Guid id, InvitationStore store) =>
+        await store.CancelInvitation(group, id) switch
         {
             null => Results.NotFound(),
             true => Results.NoContent(),

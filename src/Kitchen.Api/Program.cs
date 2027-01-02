@@ -38,6 +38,7 @@ builder.Services.AddSingleton(services => new Store(
     services.GetRequiredService<IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions>>().Value.SerializerOptions));
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<AccountStore>();
+builder.Services.AddSingleton<InvitationStore>();
 
 builder.Services.AddSingleton<PageFetcher>();
 
