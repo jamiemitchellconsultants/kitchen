@@ -28,6 +28,9 @@ public record Needed(GroupRole Role);
 /// <summary>Endpoint metadata: access keys are refused.</summary>
 public record PeopleOnlyPath;
 
+/// <summary>Endpoint metadata: only a signed-in admin gets in.</summary>
+public record AdminOnlyPath;
+
 /// <summary>Decides who can reach what.</summary>
 public static class Access
 {
@@ -50,6 +53,18 @@ public static class Access
         return group;
     }
 
+    /// <summary>
+    /// Everything for admins goes in here. To anyone else who is signed in, these paths don't exist, and an admin's
+    /// access key is no admin.
+    /// </summary>
+    public static RouteGroupBuilder MapAdminApi(this WebApplication app)
+    {
+        var admin = app.MapGroup("/api/admin").WithMetadata(new AdminOnlyPath());
+        ((IEndpointConventionBuilder)admin).Finally(endpoint => CheckFirst(endpoint, http => Task.FromResult(
+            http.Visitor() is { Admin: true, IsKey: false } ? null : Results.NotFound())));
+        return admin;
+    }
+
     public static TBuilder Needs<TBuilder>(this TBuilder builder, GroupRole role) where TBuilder : IEndpointConventionBuilder =>
         builder.WithMetadata(new Needed(role));
 
@@ -58,7 +73,7 @@ public static class Access
     {
         builder.WithMetadata(new PeopleOnlyPath());
         builder.Finally(endpoint => CheckFirst(endpoint, http => Task.FromResult(
-            http.Visitor().IsKey ? Results.Problem("An access key can't do this. Sign in instead.", statusCode: 403) : null)));
+            http.IsSignedIn() && http.Visitor().IsKey ? Results.Problem("An access key can't do this. Sign in instead.", statusCode: 403) : null)));
         return builder;
     }
 
@@ -95,6 +110,8 @@ public static class Access
     public static GroupRole Role(this HttpContext http) =>
         http.Items[typeof(GroupRole)] as GroupRole? ?? throw new InvalidOperationException("This path is not in a group.");
 
+    public static IResult NotTheOwner() => Results.Problem("Only the group's owner can do this.", statusCode: 403);
+
     private static bool IsSignedIn(this HttpContext http) => http.User.Identity is { IsAuthenticated: true };
 
     private static async Task<IResult?> Refusal(HttpContext http, GroupRole needed)
@@ -110,9 +127,9 @@ public static class Access
             if (most < role) role = most;
         }
         if (role < needed)
-            return Results.Problem(role == GroupRole.View
-                ? "You can look at this kitchen, but not change it."
-                : "Only the group's owner can do this.", statusCode: 403);
+            return role == GroupRole.View
+                ? Results.Problem("You can look at this kitchen, but not change it.", statusCode: 403)
+                : NotTheOwner();
         http.Items[typeof(GroupRole)] = role;
         return null;
     }

@@ -18,7 +18,7 @@ public partial class AccessTests(KitchenFactory factory) : IClassFixture<Kitchen
 {
     private static readonly CancellationToken Stop = TestContext.Current.CancellationToken;
 
-    private record Things(Guid Group, Guid Caller, Guid Room, Guid Option, Guid Product, string Note);
+    private record Things(Guid Group, Guid Caller, Guid Room, Guid Option, Guid Product, string Note, Guid Invitation);
 
     // What goes in a path's braces, by the word before them.
     private static readonly Dictionary<string, Func<Things, object>> Fillings = new()
@@ -28,6 +28,8 @@ public partial class AccessTests(KitchenFactory factory) : IClassFixture<Kitchen
         ["options"] = t => t.Option,
         ["products"] = t => t.Product,
         ["notes"] = t => t.Note,
+        ["members"] = t => t.Caller,
+        ["invitations"] = t => t.Invitation,
     };
 
     [GeneratedRegex(@"([^/]+)/\{[^}]+\}")]
@@ -43,6 +45,8 @@ public partial class AccessTests(KitchenFactory factory) : IClassFixture<Kitchen
     private static string PathOf(RouteEndpoint endpoint) => "/" + endpoint.RoutePattern.RawText!.Trim('/');
 
     private static bool IsInAGroup(RouteEndpoint endpoint) => PathOf(endpoint).StartsWith("/api/groups/", StringComparison.Ordinal);
+
+    private static bool IsForAdmins(RouteEndpoint endpoint) => PathOf(endpoint).StartsWith("/api/admin", StringComparison.Ordinal);
 
     private static IEnumerable<string> MethodsOf(RouteEndpoint endpoint) =>
         endpoint.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods ?? ["GET"];
@@ -71,7 +75,8 @@ public partial class AccessTests(KitchenFactory factory) : IClassFixture<Kitchen
         var option = await Add(home.Client, $"rooms/{room}/options", Sample("options.json")[0]!);
         var product = await Add(home.Client, "products", Hob());
         (await PutNote(home.Client, "plan.md", "Ours"u8.ToArray())).EnsureSuccessStatusCode();
-        return new(home.Group, caller, room, option, product, "plan.md");
+        var invitation = await Add(home.Client, "invitations", new JsonObject { ["role"] = "view" });
+        return new(home.Group, caller, room, option, product, "plan.md", invitation);
     }
 
     [Fact]
@@ -80,10 +85,13 @@ public partial class AccessTests(KitchenFactory factory) : IClassFixture<Kitchen
         string[] open = ["/health", "/sign-in", "/sign-out", "/api/invitations/look"];
         var endpoints = factory.Endpoints.ToList();
         Assert.Contains(endpoints, IsInAGroup);
+        Assert.Contains(endpoints, IsForAdmins);
         foreach (var endpoint in endpoints)
         {
             var path = PathOf(endpoint);
             var anyone = endpoint.Metadata.GetMetadata<IAllowAnonymous>() is not null;
+            if (IsForAdmins(endpoint))
+                Assert.True(endpoint.Metadata.GetMetadata<AdminOnlyPath>() is not null, $"{path} isn't only for admins. Use {nameof(Access.MapAdminApi)}.");
             if (IsInAGroup(endpoint))
             {
                 Assert.True(endpoint.Metadata.GetMetadata<Needed>() is not null, $"{path} doesn't say who may use it.");
@@ -157,6 +165,50 @@ public partial class AccessTests(KitchenFactory factory) : IClassFixture<Kitchen
         var editor = await TryMember(GroupRole.Edit);
         if (needs == GroupRole.Owner) Assert.Equal(HttpStatusCode.Forbidden, editor);
         else GotIn(editor);
+    }
+
+    [Fact]
+    public async Task Only_an_admin_finds_the_admin_paths()
+    {
+        var home = await factory.NewHousehold();
+        var (admin, client) = await factory.NewAdmin();
+        await factory.Run("insert into members (group_id, person_id, role) values ($1, $2, 'edit')", home.Group, admin);
+        foreach (var endpoint in factory.Endpoints.Where(IsForAdmins))
+            foreach (var method in MethodsOf(endpoint))
+            {
+                var path = Regex.Replace(PathOf(endpoint), @"\{[^}]+\}", Guid.NewGuid().ToString());
+                foreach (var other in new[] { factory.As(home.Owner), factory.As(Guid.NewGuid()), factory.WithKey(admin, home.Group, GroupRole.Edit, admin: true) })
+                {
+                    // Nothing is sent, so a 400 would show that the path is there.
+                    var response = await other.SendAsync(new(new(method), path), Stop);
+                    Assert.True(response.StatusCode == HttpStatusCode.NotFound, $"{method} {path} gave {response.StatusCode}.");
+                }
+            }
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/admin/invitations", Stop)).StatusCode);
+        await factory.Deactivate(admin);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/admin/invitations", Stop)).StatusCode);
+    }
+
+    [Fact]
+    public async Task People_groups_and_invitations_are_not_for_keys()
+    {
+        var (home, other) = (await factory.NewHousehold(), await factory.NewHousehold());
+        var things = await Furnish(home, home.Owner);
+        var ours = factory.WithKey(home.Owner, home.Group, GroupRole.Edit);
+        var theirs = factory.WithKey(other.Owner, other.Group, GroupRole.Edit);
+        string[] words = ["/members", "/invitations"];
+        var paths = factory.Endpoints.Where(endpoint => !IsForAdmins(endpoint)
+            && (words.Any(PathOf(endpoint).Contains) || PathOf(endpoint) == "/api/groups/{group:guid}")).ToList();
+        Assert.Equal(11, paths.Count);
+        foreach (var endpoint in paths)
+            foreach (var method in MethodsOf(endpoint))
+            {
+                var path = Fill(PathOf(endpoint), things);
+                Assert.Equal(HttpStatusCode.Forbidden, (await ours.SendAsync(new(new(method), path), Stop)).StatusCode);
+                // Which group the key is for is settled first.
+                Assert.Equal(IsInAGroup(endpoint) ? HttpStatusCode.NotFound : HttpStatusCode.Forbidden,
+                    (await theirs.SendAsync(new(new(method), path), Stop)).StatusCode);
+            }
     }
 
     [Fact]

@@ -36,6 +36,7 @@ builder.Services.AddSingleton(services =>
 builder.Services.AddSingleton(services => new Store(
     services.GetRequiredService<NpgsqlDataSource>(),
     services.GetRequiredService<IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions>>().Value.SerializerOptions));
+builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<AccountStore>();
 
 builder.Services.AddSingleton<PageFetcher>();
@@ -86,10 +87,16 @@ app.MapGet("/health", async (Store store) =>
 }).AllowAnonymous();
 
 app.MapSignIn();
+app.MapAccepting();
 
 var group = app.MapGroupApi();
 group.MapPlans();
 group.MapNotes();
+group.MapMembers();
+group.MapInvitations();
+
+var admin = app.MapAdminApi();
+admin.MapHouseholdInvitations();
 
 app.CheckPaths();
 app.Run();

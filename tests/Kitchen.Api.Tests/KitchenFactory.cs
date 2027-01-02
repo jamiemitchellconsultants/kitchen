@@ -38,6 +38,9 @@ public class KitchenFactory : WebApplicationFactory<Program>
 
     public KeycloakStandIn Keycloak { get; } = new();
 
+    /// <summary>Set before the first request, to move the time.</summary>
+    public TimeProvider? Clock { get; init; }
+
     /// <summary>Everything the API has logged, at the levels its own settings allow.</summary>
     public ConcurrentQueue<string> Logged { get; } = [];
 
@@ -48,11 +51,15 @@ public class KitchenFactory : WebApplicationFactory<Program>
     {
         foreach (var (name, value) in Settings) builder.UseSetting(name, value);
         builder.ConfigureLogging(logging => logging.AddProvider(new Listener(Logged)));
-        builder.ConfigureTestServices(services => services.Configure<OpenIdConnectOptions>(SignIn.Keycloak, options =>
+        builder.ConfigureTestServices(services =>
         {
-            options.Configuration = Keycloak.Metadata;
-            options.BackchannelHttpHandler = Keycloak;
-        }));
+            if (Clock is not null) services.AddSingleton(Clock);
+            services.Configure<OpenIdConnectOptions>(SignIn.Keycloak, options =>
+            {
+                options.Configuration = Keycloak.Metadata;
+                options.BackchannelHttpHandler = Keycloak;
+            });
+        });
     }
 
     public async Task<Household> NewHousehold()
@@ -93,9 +100,17 @@ public class KitchenFactory : WebApplicationFactory<Program>
     public HttpClient As(Guid person, bool admin = false, AuthenticationProperties? properties = null) =>
         SignedIn(person, admin ? [new(Claims.Admin, "true")] : [], properties);
 
+    /// <summary>An admin, whom the database knows because they have signed in. They are in no group.</summary>
+    public async Task<(Guid Id, HttpClient Client)> NewAdmin()
+    {
+        var admin = Guid.NewGuid();
+        await AddPerson(admin);
+        return (admin, As(admin, admin: true));
+    }
+
     /// <summary>A script with one of the person's access keys.</summary>
-    public HttpClient WithKey(Guid person, Guid group, GroupRole role) =>
-        SignedIn(person, [new(Claims.KeyGroup, group.ToString()), new(Claims.KeyRole, role.Text())]);
+    public HttpClient WithKey(Guid person, Guid group, GroupRole role, bool admin = false) => SignedIn(person,
+        [new(Claims.KeyGroup, group.ToString()), new(Claims.KeyRole, role.Text()), .. admin ? [new Claim(Claims.Admin, "true")] : Array.Empty<Claim>()]);
 
     public static HttpClient Inside(Guid group, HttpClient client)
     {
@@ -105,11 +120,26 @@ public class KitchenFactory : WebApplicationFactory<Program>
 
     public async Task AddMember(Guid group, Guid person, GroupRole role)
     {
-        await Run("insert into people (id, name, email) values ($1, 'Made-up person', $2)", person, $"{person:n}@example.test");
+        await AddPerson(person);
         await Run("insert into members (group_id, person_id, role) values ($1, $2, $3)", group, person, role.Text());
     }
 
+    private Task AddPerson(Guid person) =>
+        Run("insert into people (id, name, email) values ($1, 'Made-up person', $2)", person, $"{person:n}@example.test");
+
     public Task Deactivate(Guid person) => Run("update people set deactivated_at = now() where id = $1", person);
+
+    /// <summary>The first column of every row.</summary>
+    public async Task<List<T>> Read<T>(string sql, params object[] values)
+    {
+        var stop = TestContext.Current.CancellationToken;
+        await using var command = Services.GetRequiredService<NpgsqlDataSource>().CreateCommand(sql);
+        foreach (var value in values) command.Parameters.Add(new() { Value = value });
+        await using var reader = await command.ExecuteReaderAsync(stop);
+        var rows = new List<T>();
+        while (await reader.ReadAsync(stop)) rows.Add(reader.GetFieldValue<T>(0));
+        return rows;
+    }
 
     public async Task Run(string sql, params object[] values)
     {
