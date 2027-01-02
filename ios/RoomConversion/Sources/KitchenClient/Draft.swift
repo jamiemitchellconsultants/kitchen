@@ -42,6 +42,8 @@ public struct Draft: Codable, Sendable {
 struct NewRoom: Codable, Sendable {
     let id: UUID
     let group: UUID
+    /// Who is adding it. The group is their choice, and nobody else's.
+    var person: UUID?
 }
 
 extension Room {

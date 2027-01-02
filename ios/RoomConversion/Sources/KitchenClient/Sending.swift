@@ -8,15 +8,18 @@ public struct Sent: Codable, Sendable, Equatable {
     public let room: UUID
     /// The room's `updatedAt`, as Kitchen gave it. Empty if the phone never saw what Kitchen has.
     public let seen: String
+    /// Who sent it. The group is their choice, and nobody else's.
+    public let person: UUID?
 
-    public init(group: UUID, groupName: String, room: UUID, seen: String) {
+    public init(group: UUID, groupName: String, room: UUID, seen: String, person: UUID? = nil) {
         self.group = group
         self.groupName = groupName
         self.room = room
         self.seen = seen
+        self.person = person
     }
 
-    func seen(at time: String) -> Sent { Sent(group: group, groupName: groupName, room: room, seen: time) }
+    func seen(at time: String) -> Sent { Sent(group: group, groupName: groupName, room: room, seen: time, person: person) }
 }
 
 /// What to do when someone presses Send.

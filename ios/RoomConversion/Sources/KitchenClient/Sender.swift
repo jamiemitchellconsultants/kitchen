@@ -50,7 +50,7 @@ public enum Account: Equatable, Sendable {
     @Published public private(set) var message: String?
     /// To cancel, set it to nil.
     @Published public var question: Question?
-    /// The group they chose for a new room, where there are several.
+    /// The group they chose for a new room, where there are several. It is gone when they sign out or anyone signs in.
     @Published public var chosen: UUID?
 
     private let site: Site
@@ -62,6 +62,8 @@ public enum Account: Equatable, Sendable {
     private let api: KitchenAPI
     /// Goes up when someone signs in or out, so that an older answer doesn't say who is signed in.
     private var signIn = 0
+    /// Whoever is signed in, once Kitchen has said.
+    private var person: UUID?
     /// The draft that was there when a button was pressed.
     private var pressedFor: UUID?
     /// Nil if another scan has taken its place since. That one is only sent when someone asks.
@@ -84,11 +86,22 @@ public enum Account: Equatable, Sendable {
         api = KitchenAPI(site: site, session: session)
     }
 
-    /// The group that a new room would go to, if that is clear.
+    /// The group that a new room would go to, if that is clear. Where someone else sent this scan, or tried to, says nothing
+    /// about where this person wants it.
     public var group: Membership? {
         let editable = account.editable
-        let likely = [chosen, drafts.draft?.newRoom?.group, drafts.draft?.sent?.group].compactMap { id in editable.first { $0.id == id } }
-        return likely.first ?? (editable.count == 1 ? editable[0] : nil)
+        var likely = [chosen]
+        if let person, let draft = drafts.draft {
+            if draft.newRoom?.person == person { likely.append(draft.newRoom?.group) }
+            if draft.sent?.person == person { likely.append(draft.sent?.group) }
+        }
+        let known = likely.compactMap { id in editable.first { $0.id == id } }
+        return known.first ?? (editable.count == 1 ? editable[0] : nil)
+    }
+
+    public var saveAsNewWords: String {
+        guard account.editable.count > 1, let group else { return "Save as a new room" }
+        return "Save as a new room in \(group.name)"
     }
 
     /// The draft's room in the planner, once it has been sent.
@@ -114,8 +127,7 @@ public enum Account: Equatable, Sendable {
     public func signOut() async {
         await work {
             self.settings.set(true, forKey: Self.asksWho)
-            self.signIn += 1
-            self.account = .signedOut
+            self.someoneElse(.signedOut)
             await self.session.signOut()
         }
     }
@@ -177,7 +189,10 @@ public enum Account: Equatable, Sendable {
             guard try await session.isSignedIn else { throw KitchenError.signedOut }
             if before == signIn, account == .signedOut { account = .signedIn(name: nil, groups: nil) }
             let me = try await api.me()
-            if before == signIn { account = .signedIn(name: [me.name, me.email].first { !$0.isEmpty }, groups: me.groups) }
+            if before == signIn {
+                person = me.id
+                account = .signedIn(name: [me.name, me.email].first { !$0.isEmpty }, groups: me.groups)
+            }
             return me
         } catch KitchenError.signedOut {
             guard before == signIn else { throw KitchenError.signedOut }
@@ -207,9 +222,16 @@ public enum Account: Equatable, Sendable {
         }
         settings.set(true, forKey: Self.hasStarted)
         settings.set(false, forKey: Self.asksWho)
-        signIn += 1
-        account = .signedIn(name: nil, groups: nil)
+        someoneElse(.signedIn(name: nil, groups: nil))
         return true
+    }
+
+    /// From here on it may be another person, who doesn't take over anything that was chosen before.
+    private func someoneElse(_ account: Account) {
+        signIn += 1
+        person = nil
+        chosen = nil
+        self.account = account
     }
 
     // MARK: - Sending
@@ -258,14 +280,14 @@ public enum Account: Equatable, Sendable {
         guard let draft else { return }
         let id = draft.newRoom.flatMap { $0.group == group.id ? $0.id : nil } ?? UUID()
         change {
-            $0.newRoom = NewRoom(id: id, group: group.id)
+            $0.newRoom = NewRoom(id: id, group: group.id, person: person)
             $0.trying()
         }
         do {
             took(draft, try await api.add(draft.room, id: id, to: group.id), in: group.id, named: group.name)
         } catch KitchenError.taken(let why) {
             // Kitchen has a room with this id, or no space for another. Only the room itself tells which.
-            let unseen = Sent(group: group.id, groupName: group.name, room: id, seen: "")
+            let unseen = Sent(group: group.id, groupName: group.name, room: id, seen: "", person: person)
             let (sent, found) = try await lookUp(unseen, tried: draft.tried)
             switch found {
             case .success(let stored):
@@ -301,7 +323,7 @@ public enum Account: Equatable, Sendable {
 
     private func took(_ draft: Draft, _ stored: StoredRoom, in group: UUID, named name: String) {
         change {
-            $0.sent = Sent(group: group, groupName: name, room: stored.id, seen: stored.updatedAt)
+            $0.sent = Sent(group: group, groupName: name, room: stored.id, seen: stored.updatedAt, person: person)
             $0.sentRoom = draft.room
             $0.newRoom = nil
             $0.tried = []

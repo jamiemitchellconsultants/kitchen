@@ -79,7 +79,7 @@ private func ask(_ changedAt: String? = nil, in group: Membership = family) -> S
     let sent = await phone.sent()
     let saved = try #require(await phone.kitchen.rooms[sent.room])
     #expect(saved.room == phone.drafts.draft?.room)
-    #expect(sent == Sent(group: family.id, groupName: "Smith family", room: sent.room, seen: saved.updatedAt))
+    #expect(sent == Sent(group: family.id, groupName: "Smith family", room: sent.room, seen: saved.updatedAt, person: Person.jo.id))
     #expect(phone.drafts.draft?.sentTo == "Smith family")
     #expect(phone.sender.address == site.address(of: sent))
     #expect(phone.sender.message == nil)
@@ -499,7 +499,7 @@ private func aSignInThatGoesWrongSaysSo(_ what: Phone.SignIn) async {
 @MainActor @Test(arguments: [("", "jo@example.test", "jo@example.test"), ("", "", nil)] as [(String, String, String?)])
 func someoneWithoutANameIsShownByTheirAddress(_ name: String, _ email: String, _ shown: String?) async {
     let phone = Phone(in: [])
-    await phone.kitchen.now(name: name, email: email)
+    await phone.kitchen.now(Person(name: name, email: email), in: [])
     await phone.sender.refresh()
     #expect(phone.sender.account == .signedIn(name: shown, groups: []))
 }
@@ -522,6 +522,120 @@ func someoneWithoutANameIsShownByTheirAddress(_ name: String, _ email: String, _
     _ = await phone.sent()
     phone.sender.chosen = nil
     #expect(phone.sender.group == parents)
+}
+
+// MARK: - Two people on one phone
+
+private let flat = Membership(id: UUID(), name: "Holiday flat", role: .edit)
+
+/// The ways in which someone stops being signed in, or someone else takes their place.
+private enum Leaving: CaseIterable { case signsOut, isSignedOut, isReplaced }
+
+@MainActor extension Phone {
+    /// Jo leaves, and the next one to sign in is someone else, or Jo again.
+    fileprivate func now(_ person: Person, in groups: [Membership], after leaving: Leaving) async {
+        switch leaving {
+        case .signsOut: await sender.signOut()
+        case .isSignedOut:
+            await kitchen.endSignIns()
+            await sender.refresh()
+            #expect(sender.account == .signedOut)
+        case .isReplaced: break
+        }
+        await kitchen.now(person, in: groups)
+        if leaving == .isReplaced { await sender.useAnotherLogin() }
+    }
+}
+
+@MainActor @Test(arguments: Leaving.allCases)
+private func whatOnePersonChoseIsNotTheNextOnesChoice(_ leaving: Leaving) async {
+    let phone = Phone(in: [family, parents])
+    await phone.sender.refresh()
+    phone.sender.chosen = parents.id
+    await phone.now(.alex, in: [flat, parents], after: leaving)
+    await phone.sender.send()
+    #expect(phone.sender.question == .which([flat, parents]))
+    #expect(phone.sender.group == nil)
+    #expect(await phone.kitchen.rooms.isEmpty)
+    await phone.sender.add(to: flat)
+    #expect(await phone.kitchen.rooms.values.map(\.group) == [flat.id])
+}
+
+@MainActor @Test(arguments: Leaving.allCases, [MadeUpKitchen.Line.down, .losesAnswer])
+private func whereOnePersonTriedToSendIsNotTheNextOnesChoice(_ leaving: Leaving, _ line: MadeUpKitchen.Line) async throws {
+    let phone = Phone(in: [family, parents])
+    await phone.sender.refresh()
+    phone.sender.chosen = parents.id
+    await phone.kitchen.now(line: line)
+    await phone.sender.send()
+    #expect(phone.sender.message == offline)
+    await phone.kitchen.now(line: .works)
+    let saved = await phone.kitchen.rooms.count
+    try phone.restart()
+    await phone.sender.refresh()
+    await phone.now(.alex, in: [flat, parents], after: leaving)
+    await phone.sender.send()
+    #expect(phone.sender.question == .which([flat, parents]))
+    #expect(await phone.kitchen.rooms.count == saved)
+    await phone.sender.add(to: flat)
+    #expect(phone.drafts.draft?.sent?.group == flat.id)
+    #expect(await phone.kitchen.rooms.count == saved + 1)
+}
+
+@MainActor @Test(arguments: Leaving.allCases)
+private func theSamePersonFinishesWhatTheyBeganWithoutASecondRoom(_ leaving: Leaving) async throws {
+    let phone = Phone(in: [family, parents])
+    await phone.sender.refresh()
+    phone.sender.chosen = parents.id
+    await phone.kitchen.now(line: .losesAnswer)
+    await phone.sender.send()
+    try phone.restart()
+    await phone.sender.refresh()
+    await phone.now(.jo, in: [family, parents], after: leaving)
+    await phone.sender.send()
+    #expect(phone.sender.question == nil)
+    #expect(phone.drafts.draft?.isInKitchen == true)
+    #expect(await phone.kitchen.rooms.values.map(\.group) == [parents.id])
+}
+
+/// It is the same scan, so it is the same room, whoever in the group sends it.
+@MainActor @Test func anotherPersonWhoChoosesTheSameGroupMakesNoSecondRoom() async {
+    let phone = Phone(in: [family, parents])
+    await phone.sender.refresh()
+    phone.sender.chosen = parents.id
+    await phone.kitchen.now(line: .losesAnswer)
+    await phone.sender.send()
+    await phone.now(.alex, in: [flat, parents], after: .signsOut)
+    await phone.sender.send()
+    await phone.sender.add(to: parents)
+    #expect(await phone.kitchen.rooms.count == 1)
+    #expect(phone.drafts.draft?.isInKitchen == true)
+}
+
+@MainActor @Test func aNewRoomDoesntGoWhereSomeoneElseSentTheFirstOne() async {
+    let phone = Phone(in: [family, parents])
+    await phone.sender.refresh()
+    phone.sender.chosen = parents.id
+    _ = await phone.sent()
+    #expect(phone.sender.saveAsNewWords == "Save as a new room in Parents")
+    await phone.now(.alex, in: [flat, parents], after: .signsOut)
+    await phone.sender.send()
+    #expect(phone.sender.question == ask(in: parents))
+    #expect(phone.sender.saveAsNewWords == "Save as a new room")
+    await phone.sender.saveAsNew()
+    #expect(phone.sender.question == .which([flat, parents]))
+    #expect(await phone.kitchen.rooms.count == 1)
+}
+
+@MainActor @Test func aNewRoomNamesItsGroupIfThereAreSeveral() async {
+    let phone = Phone(in: [family, parents])
+    await phone.sender.refresh()
+    #expect(phone.sender.saveAsNewWords == "Save as a new room")
+    phone.sender.chosen = family.id
+    #expect(phone.sender.saveAsNewWords == "Save as a new room in Smith family")
+    await phone.kitchen.now(.jo, in: [family])
+    await phone.sender.refresh()
+    #expect(phone.sender.saveAsNewWords == "Save as a new room")
 }
 
 // MARK: - Words

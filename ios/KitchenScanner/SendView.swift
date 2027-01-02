@@ -23,7 +23,7 @@ struct SendView: View {
                     Link(destination: address) { Text("Open in Kitchen").frame(maxWidth: .infinity) }
                         .buttonStyle(.borderedProminent)
                         .listRowSeparator(.hidden)
-                    button("Send again") { await sender.send() }
+                    button("Send again") { await sender.send() }.disabled(isTyping)
                 } else {
                     Button { Task { await sender.send() } } label: { Text("Send").frame(maxWidth: .infinity) }
                         .buttonStyle(.borderedProminent)
@@ -98,7 +98,7 @@ struct Asking: ViewModifier {
 /// Asks where the room goes, or whether it replaces the one that was sent before.
 private struct QuestionView: View {
     let question: Sender.Question
-    let sender: Sender
+    @ObservedObject var sender: Sender
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -112,7 +112,7 @@ private struct QuestionView: View {
             case .update(let ask):
                 Section {
                     Text(ask.question).font(.headline)
-                    if let warning = ask.warning() { 
+                    if let warning = ask.warning() {
                         Label { Text(warning) } icon: { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
                     }
                 }
@@ -145,7 +145,7 @@ private struct QuestionView: View {
     }
 
     private var saveAsNew: some View {
-        Section { button("Save as a new room") { await sender.saveAsNew() } }
+        Section { button(sender.saveAsNewWords) { await sender.saveAsNew() } }
     }
 
     private func button(_ title: String, _ press: @escaping () async -> Void) -> some View {

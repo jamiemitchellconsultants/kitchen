@@ -2,6 +2,15 @@ import Foundation
 import RoomConversion
 @testable import KitchenClient
 
+struct Person: Sendable {
+    let id = UUID()
+    var name: String
+    var email: String
+
+    static let jo = Person(name: "Jo Smith", email: "jo@example.test")
+    static let alex = Person(name: "Alex Example", email: "alex@example.test")
+}
+
 /// Stands in for the whole site, and answers as it does. It can lose what it is sent, or only its answer.
 actor MadeUpKitchen: Web {
     enum Line { case works, down, losesAnswer }
@@ -13,12 +22,13 @@ actor MadeUpKitchen: Web {
     private var hasEnded = false
     private var most = 50
     private var saves = 0
-    private var person = (name: "Jo Smith", email: "jo@example.test")
+    private var person = Person.jo
 
     init(groups: [Membership]) { self.groups = groups }
 
     func now(in groups: [Membership]) { self.groups = groups }
-    func now(name: String, email: String) { person = (name, email) }
+    /// Whoever signs in from now on, and whoever is signed in too.
+    func now(_ person: Person, in groups: [Membership]) { (self.person, self.groups) = (person, groups) }
     func now(line: Line) { self.line = line }
     func now(most: Int) { self.most = most }
     /// As after a new password: no token is good any more.
@@ -55,7 +65,7 @@ actor MadeUpKitchen: Web {
 
         let url = request.url!, parts = url.pathComponents
         if url.path() == "/api/me" {
-            return (200, try JSONEncoder().encode(Me(id: UUID(), name: person.name, email: person.email, groups: groups)))
+            return (200, try JSONEncoder().encode(Me(id: person.id, name: person.name, email: person.email, groups: groups)))
         }
         guard let group = groups.first(where: { $0.id.uuidString == parts[3] }) else { return (404, Data()) }
         if request.httpMethod == "GET" { return stored(UUID(uuidString: parts[5])!, in: group) }
