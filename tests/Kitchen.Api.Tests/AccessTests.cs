@@ -30,8 +30,6 @@ public partial class AccessTests(KitchenFactory factory) : IClassFixture<Kitchen
         ["notes"] = t => t.Note,
         ["members"] = t => t.Caller,
         ["invitations"] = t => t.Invitation,
-        // Who_gets_in gives a caller a key with the same id as theirs, because people can only delete their own.
-        ["keys"] = t => t.Caller,
     };
 
     [GeneratedRegex(@"([^/]+)/\{[^}]+\}")]
@@ -140,7 +138,6 @@ public partial class AccessTests(KitchenFactory factory) : IClassFixture<Kitchen
         Task<HttpStatusCode> TryMember(GroupRole role) => Try(async (home, caller) =>
         {
             await factory.AddMember(home.Group, caller, role);
-            await factory.WithKey(caller, home.Group, GroupRole.View, id: caller);
             return factory.As(caller);
         });
 
@@ -180,7 +177,7 @@ public partial class AccessTests(KitchenFactory factory) : IClassFixture<Kitchen
             foreach (var method in MethodsOf(endpoint))
             {
                 var path = Regex.Replace(PathOf(endpoint), @"\{[^}]+\}", Guid.NewGuid().ToString());
-                foreach (var other in new[] { factory.As(home.Owner), factory.As(Guid.NewGuid()), await factory.WithKey(admin, home.Group, GroupRole.Edit) })
+                foreach (var other in new[] { factory.As(home.Owner), factory.As(Guid.NewGuid()) })
                 {
                     // Nothing is sent, so a 400 would show that the path is there.
                     var response = await other.SendAsync(new(new(method), path), Stop);
@@ -190,28 +187,6 @@ public partial class AccessTests(KitchenFactory factory) : IClassFixture<Kitchen
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/admin/invitations", Stop)).StatusCode);
         await factory.Deactivate(admin);
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/admin/invitations", Stop)).StatusCode);
-    }
-
-    [Fact]
-    public async Task People_groups_invitations_and_keys_are_not_for_keys()
-    {
-        var (home, other) = (await factory.NewHousehold(), await factory.NewHousehold());
-        var things = await Furnish(home, home.Owner);
-        var ours = await factory.WithKey(home.Owner, home.Group, GroupRole.Edit);
-        var theirs = await factory.WithKey(other.Owner, other.Group, GroupRole.Edit);
-        string[] patterns = [@"^/api/groups/\{group:guid\}$", "/members", "/invitations", "/keys", "^/api/me$"];
-        var all = factory.Endpoints.Where(endpoint => !IsForAdmins(endpoint)).ToList();
-        Assert.All(patterns, pattern => Assert.Contains(all, endpoint => Regex.IsMatch(PathOf(endpoint), pattern)));
-        var paths = all.Where(endpoint => patterns.Any(pattern => Regex.IsMatch(PathOf(endpoint), pattern)));
-        foreach (var endpoint in paths)
-            foreach (var method in MethodsOf(endpoint))
-            {
-                var path = Fill(PathOf(endpoint), things);
-                Assert.Equal(HttpStatusCode.Forbidden, (await ours.SendAsync(new(new(method), path), Stop)).StatusCode);
-                // Which group the key is for is settled first.
-                Assert.Equal(IsInAGroup(endpoint) ? HttpStatusCode.NotFound : HttpStatusCode.Forbidden,
-                    (await theirs.SendAsync(new(new(method), path), Stop)).StatusCode);
-            }
     }
 
     [Fact]
@@ -240,55 +215,6 @@ public partial class AccessTests(KitchenFactory factory) : IClassFixture<Kitchen
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("products", Stop)).StatusCode);
         await factory.Run("delete from members where person_id = $1", person);
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("products", Stop)).StatusCode);
-    }
-
-    [Theory]
-    [InlineData(GroupRole.Owner, GroupRole.Edit, HttpStatusCode.Created)]
-    [InlineData(GroupRole.Edit, GroupRole.View, HttpStatusCode.Forbidden)]
-    [InlineData(GroupRole.View, GroupRole.Edit, HttpStatusCode.Forbidden)]
-    public async Task A_key_only_ever_lowers_what_its_maker_can_do(GroupRole maker, GroupRole key, HttpStatusCode adding)
-    {
-        var (home, person) = (await factory.NewHousehold(), Guid.NewGuid());
-        if (maker == GroupRole.Owner) person = home.Owner;
-        else await factory.AddMember(home.Group, person, maker);
-        var client = KitchenFactory.Inside(home.Group, await factory.WithKey(person, home.Group, key));
-        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("products", Stop)).StatusCode);
-        Assert.Equal(adding, (await client.PostAsJsonAsync("products", Hob(), Stop)).StatusCode);
-    }
-
-    [Fact]
-    public async Task A_key_opens_only_its_own_group()
-    {
-        var (home, other) = (await factory.NewHousehold(), await factory.NewHousehold());
-        await factory.Run("insert into members (group_id, person_id, role) values ($1, $2, 'edit')", other.Group, home.Owner);
-        var inOther = KitchenFactory.Inside(other.Group, await factory.WithKey(home.Owner, home.Group, GroupRole.Edit));
-        Assert.Equal(HttpStatusCode.NotFound, (await inOther.GetAsync("products", Stop)).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await inOther.PostAsJsonAsync("products", Hob(), Stop)).StatusCode);
-        // A key that belongs to someone outside the group opens nothing either.
-        var stranger = KitchenFactory.Inside(home.Group, await factory.WithKey(other.Owner, home.Group, GroupRole.Edit));
-        Assert.Equal(HttpStatusCode.NotFound, (await stranger.GetAsync("products", Stop)).StatusCode);
-    }
-
-    [Fact]
-    public async Task Some_paths_are_for_people_and_not_keys()
-    {
-        var builder = WebApplication.CreateBuilder();
-        builder.WebHost.UseTestServer();
-        await using var app = builder.Build();
-        app.Use((http, next) =>
-        {
-            var claims = new List<Claim> { new(Claims.Sub, Guid.NewGuid().ToString()) };
-            if (http.Request.Query.ContainsKey("key"))
-                claims.AddRange([new(Claims.KeyGroup, Guid.NewGuid().ToString()), new(Claims.KeyRole, "edit")]);
-            http.User = new(new ClaimsIdentity(claims, "test"));
-            return next(http);
-        });
-        // The body is missing, so this also shows that a key is refused before anything else is looked at.
-        app.MapPost("/people", (Product product) => product.Name).PeopleOnly();
-        await app.StartAsync(Stop);
-
-        Assert.Equal(HttpStatusCode.Forbidden, (await app.GetTestClient().PostAsync("/people?key", null, Stop)).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await app.GetTestClient().PostAsync("/people", null, Stop)).StatusCode);
     }
 
     [Fact]
@@ -350,7 +276,6 @@ public partial class AccessTests(KitchenFactory factory) : IClassFixture<Kitchen
     [InlineData("products")]
     [InlineData("notes")]
     [InlineData("invitations")]
-    [InlineData("keys")]
     public async Task Adding_to_a_group_as_it_is_deleted_finds_nothing(string path)
     {
         var home = await factory.NewHousehold();
@@ -363,7 +288,6 @@ public partial class AccessTests(KitchenFactory factory) : IClassFixture<Kitchen
                 "rooms/{0}/options" => Sample("options.json")[0]!,
                 "options/{1}/copy" => new JsonObject { ["name"] = "Copy" },
                 "products" => Hob(),
-                "keys" => new JsonObject { ["name"] = "Script", ["role"] = "view" },
                 _ => new JsonObject { ["role"] = "view" },
             }, Stop));
         Assert.Equal(HttpStatusCode.NotFound, asked.StatusCode);

@@ -4,7 +4,7 @@ using static Kitchen.Api.Database;
 namespace Kitchen.Api;
 
 /// <summary>Keeps people, and the groups they belong to.</summary>
-public sealed class AccountStore(NpgsqlDataSource db, InvitationStore invitations, KeyStore keys, TimeProvider clock)
+public sealed class AccountStore(NpgsqlDataSource db, InvitationStore invitations, TimeProvider clock)
 {
     /// <summary>Returns null when the person is not in the group or is deactivated, or there is no such group.</summary>
     public async Task<GroupRole?> RoleOf(Guid group, Guid person)
@@ -88,11 +88,10 @@ public sealed class AccountStore(NpgsqlDataSource db, InvitationStore invitation
         await using var transaction = await connection.BeginTransactionAsync();
         // Changes to the group lock it and then its invitations, and accepting locks an invitation and then the group.
         // So this takes its turn first, and shuts the group to everyone only once it has the invitations. Otherwise
-        // two of them could wait for each other. Invitations and keys are locked in the order that CancelAll and
-        // DeleteAll lock them, which for someone in many groups don't wait for a turn.
+        // two of them could wait for each other. Invitations are locked in the order that CancelAll locks them, which for
+        // someone in many groups doesn't wait for a turn.
         await Execute(new("select from groups where id = $1 for no key update", connection), group);
         await Execute(new("select from invitations where group_id = $1 order by id for update", connection), group);
-        await Execute(new("select from access_keys where group_id = $1 order by id for update", connection), group);
         await Execute(new("select from groups where id = $1 for update", connection), group);
         var deleted = await Execute(new("""
             delete from groups where id = $1
@@ -156,7 +155,6 @@ public sealed class AccountStore(NpgsqlDataSource db, InvitationStore invitation
             if (by != person && mine != GroupRole.Owner) return MemberChange.NotTheOwner;
             if (theirs == GroupRole.Owner) return MemberChange.NeedsAnOwner;
             await invitations.CancelAll(connection, person, group);
-            await keys.DeleteAll(connection, person, group);
             await Execute(new("delete from members where group_id = $1 and person_id = $2", connection), group, person);
             return MemberChange.Done;
         });
@@ -176,8 +174,8 @@ public sealed class AccountStore(NpgsqlDataSource db, InvitationStore invitation
         (await Read(db.CreateCommand("select from people where id = $1"), _ => true, person)).Count > 0;
 
     /// <summary>
-    /// Ends someone's sessions, links and keys for good: reactivating brings none of them back. Keycloak has still to be
-    /// told. Returns false when there is no such person, or whoever asks is deactivated.
+    /// Ends someone's sessions and links for good: reactivating brings none of them back. Keycloak has still to be told.
+    /// Returns false when there is no such person, or whoever asks is deactivated.
     /// </summary>
     public async Task<bool> Deactivate(Guid person, Guid by)
     {
@@ -190,9 +188,7 @@ public sealed class AccountStore(NpgsqlDataSource db, InvitationStore invitation
         await Execute(new("""
             update people set deactivated_at = coalesce(deactivated_at, $2), sessions_from = $2, keycloak_pending = true where id = $1
             """, connection), person, Now);
-        // Links go before keys, as when a group is deleted.
         await invitations.CancelAll(connection, person, null);
-        await keys.DeleteAll(connection, person, null);
         await transaction.CommitAsync();
         return true;
     }
@@ -290,7 +286,7 @@ public sealed class AccountStore(NpgsqlDataSource db, InvitationStore invitation
         await using var connection = await db.OpenConnectionAsync();
         await using var transaction = await connection.BeginTransactionAsync();
         await Execute(new("select from groups where id = $1 for no key update", connection), group);
-        // Locked, so that a link or key being made right now is saved first, and can then be taken away.
+        // Locked, so that a link being made right now is saved first, and can then be taken away.
         var roles = (await Read(new("select person_id, role from members where group_id = $1 and person_id in ($2, $3) for update", connection),
             row => (Id: row.GetGuid(0), Role: GroupRoles.Read(row.GetString(1))), group, by, person)).ToDictionary(row => row.Id, row => row.Role);
         if (!roles.TryGetValue(by, out var mine) || !roles.TryGetValue(person, out var theirs)) return MemberChange.NotAMember;

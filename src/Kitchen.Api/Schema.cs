@@ -52,15 +52,6 @@ public static class Schema
             accepted_at timestamptz,
             accepted_by uuid references people(id),
             cancelled_at timestamptz);
-        create table if not exists access_keys (
-            id uuid primary key,
-            group_id uuid not null references groups(id) on delete cascade,
-            person_id uuid not null references people(id),
-            name text not null,
-            role text not null check (role in ('view', 'edit')),
-            key_hash bytea not null unique,
-            created_at timestamptz not null default now(),
-            expires_at timestamptz not null);
         create table if not exists session_keys (
             name text primary key,
             xml text not null);

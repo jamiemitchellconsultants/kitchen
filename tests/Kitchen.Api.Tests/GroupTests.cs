@@ -204,8 +204,6 @@ public class GroupTests(KitchenFactory factory) : IClassFixture<KitchenFactory>
             await factory.Run("insert into notes (group_id, name, title, section, out_of_date, content) values ($1, 'plan.md', 'Plan', 'Notes', false, 'x')", group);
             await factory.Run("insert into invitations (id, token_hash, label, group_id, role, created_by, expires_at) values (gen_random_uuid(), $1, '', $2, 'view', $3, now())",
                 group.ToByteArray(), group, maker);
-            await factory.Run("insert into access_keys (id, group_id, person_id, name, role, key_hash, expires_at) values (gen_random_uuid(), $1, $2, 'Script', 'view', $3, now())",
-                group, maker, group.ToByteArray());
         }
 
         async Task<long[]> Kept(Guid group) => [.. await factory.Read<long>("""
@@ -216,7 +214,6 @@ public class GroupTests(KitchenFactory factory) : IClassFixture<KitchenFactory>
             union all select count(*) from products where group_id = $1
             union all select count(*) from notes where group_id = $1
             union all select count(*) from invitations where group_id = $1
-            union all select count(*) from access_keys where group_id = $1
             """, group)];
         var before = await Kept(other.Group);
         Assert.DoesNotContain(0, before);
@@ -224,7 +221,7 @@ public class GroupTests(KitchenFactory factory) : IClassFixture<KitchenFactory>
         Assert.Equal(HttpStatusCode.Forbidden, (await edits.DeleteAsync("", Stop)).StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, (await home.Client.DeleteAsync("", Stop)).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await home.Client.GetAsync("", Stop)).StatusCode);
-        Assert.Equal(new long[8], await Kept(home.Group));
+        Assert.Equal(new long[7], await Kept(home.Group));
         Assert.Equal(before, await Kept(other.Group));
         Assert.Equal(2, (await factory.Read<Guid>("select id from people where id = any($1)", new[] { home.Owner, editor })).Count);
     }
@@ -266,37 +263,32 @@ public class GroupTests(KitchenFactory factory) : IClassFixture<KitchenFactory>
     }
 
     [Theory]
-    [InlineData("invitations", "taking away")]
-    [InlineData("invitations", "deleting")]
-    [InlineData("access_keys", "taking away")]
-    [InlineData("access_keys", "deleting")]
-    public async Task Links_and_keys_are_locked_in_the_order_of_their_ids(string table, string how)
+    [InlineData("taking away")]
+    [InlineData("deleting")]
+    public async Task Links_are_locked_in_the_order_of_their_ids(string how)
     {
         // Two that each lock several must go in the same order, or each could wait for the other.
         var home = await factory.NewHousehold();
         Guid[] ids = [Guid.NewGuid(), Guid.NewGuid()];
         var (low, high) = (ids.MinBy(id => id.ToString()), ids.MaxBy(id => id.ToString()));
         foreach (var id in new[] { high, low })
-            await factory.Run(table == "invitations"
-                ? "insert into invitations (id, group_id, created_by, token_hash, label, role, expires_at) values ($1, $2, $3, sha256($1::text::bytea), '', 'view', now() + interval '1 day')"
-                : "insert into access_keys (id, group_id, person_id, key_hash, name, role, expires_at) values ($1, $2, $3, sha256($1::text::bytea), '', 'view', now() + interval '1 day')",
-                id, home.Group, home.Owner);
+            await factory.Run("""
+                insert into invitations (id, group_id, created_by, token_hash, label, role, expires_at)
+                values ($1, $2, $3, sha256($1::text::bytea), '', 'view', now() + interval '1 day')
+                """, id, home.Group, home.Owner);
 
-        string Lock(Guid id) => $"select from {table} where id = '{id}' for update";
+        static string Lock(Guid id) => $"select from invitations where id = '{id}' for update";
         var answer = await factory.AskDuring(Lock(low), async () =>
         {
             if (how == "deleting") return (await home.Client.DeleteAsync("", Stop)).StatusCode;
             await using var connection = await factory.Services.GetRequiredService<NpgsqlDataSource>().OpenConnectionAsync(Stop);
             await using var transaction = await connection.BeginTransactionAsync(Stop);
-            if (table == "invitations") await factory.Services.GetRequiredService<InvitationStore>().CancelAll(connection, home.Owner, null);
-            else await factory.Services.GetRequiredService<KeyStore>().DeleteAll(connection, home.Owner, null);
+            await factory.Services.GetRequiredService<InvitationStore>().CancelAll(connection, home.Owner, null);
             await transaction.CommitAsync(Stop);
             return HttpStatusCode.NoContent;
         }, Lock(high));
         Assert.Equal(HttpStatusCode.NoContent, answer);
-        Assert.Empty(await factory.Read<Guid>(table == "invitations"
-            ? "select id from invitations where group_id = $1 and cancelled_at is null"
-            : "select id from access_keys where group_id = $1", home.Group));
+        Assert.Empty(await factory.Read<Guid>("select id from invitations where group_id = $1 and cancelled_at is null", home.Group));
     }
 
     [Fact]
@@ -328,7 +320,7 @@ public class GroupTests(KitchenFactory factory) : IClassFixture<KitchenFactory>
     public async Task A_bad_place_to_carry_on_from_is_refused(string after)
     {
         var home = await factory.NewHousehold();
-        foreach (var list in new[] { "members", "invitations", "keys" })
+        foreach (var list in new[] { "members", "invitations" })
             Assert.Equal(HttpStatusCode.BadRequest, (await home.Client.GetAsync($"{list}?after={after}", Stop)).StatusCode);
     }
 }

@@ -62,7 +62,6 @@ public class AdminTests(KitchenFactory factory) : IClassFixture<KitchenFactory>,
         var (home, other) = (await factory.NewHousehold(), await factory.NewHousehold());
         var (admin, client) = await factory.NewAdmin();
         await factory.Run("insert into members (group_id, person_id, role) values ($1, $2, 'edit')", home.Group, admin);
-        var key = await factory.WithKey(admin, home.Group, GroupRole.Edit);
         (HttpMethod, string)[] paths =
         [
             (HttpMethod.Get, "people"), (HttpMethod.Post, $"people/{other.Owner}/deactivate"), (HttpMethod.Post, $"people/{other.Owner}/reactivate"),
@@ -71,7 +70,7 @@ public class AdminTests(KitchenFactory factory) : IClassFixture<KitchenFactory>,
         foreach (var (method, path) in paths)
         {
             async Task<HttpStatusCode> Ask(HttpClient asking) => (await asking.SendAsync(new(method, $"/api/admin/{path}"), Stop)).StatusCode;
-            foreach (var outsider in new[] { home.Client, factory.As(Guid.NewGuid()), key }) Assert.Equal(HttpStatusCode.NotFound, await Ask(outsider));
+            foreach (var outsider in new[] { home.Client, factory.As(Guid.NewGuid()) }) Assert.Equal(HttpStatusCode.NotFound, await Ask(outsider));
             Assert.Equal(HttpStatusCode.Unauthorized, await Ask(factory.Nobody()));
             // Nothing is sent, which only a path that is there can mind.
             Assert.Equal(method == HttpMethod.Put ? HttpStatusCode.BadRequest : HttpStatusCode.OK, await Ask(client));
@@ -79,27 +78,24 @@ public class AdminTests(KitchenFactory factory) : IClassFixture<KitchenFactory>,
     }
 
     [Fact]
-    public async Task Deactivating_stops_the_next_request_and_their_keys()
+    public async Task Deactivating_stops_the_next_request_and_their_links()
     {
         var (home, person) = (await factory.NewHousehold(), Guid.NewGuid());
         await factory.AddMember(home.Group, person, GroupRole.Edit);
         var (_, admin) = await factory.NewAdmin();
         var theirs = KitchenFactory.Inside(home.Group, factory.As(person));
-        var script = KitchenFactory.Inside(home.Group,
-            factory.Script((string)(await Made(theirs, "keys", new() { ["name"] = "Script", ["role"] = "edit" }))["key"]!));
         var link = await Made(theirs, "invitations", new() { ["role"] = "view" });
-        foreach (var client in new[] { theirs, script, home.Client }) Assert.Equal(HttpStatusCode.OK, await Get(client, "rooms"));
+        foreach (var client in new[] { theirs, home.Client }) Assert.Equal(HttpStatusCode.OK, await Get(client, "rooms"));
 
         var row = await Pressed(admin, person, "deactivate");
         Is(row, deactivated: true, pending: false);
         Assert.Equal((person, 1), ((Guid)row["id"]!, (int)row["groups"]!));
-        foreach (var client in new[] { theirs, script }) Assert.Equal(HttpStatusCode.Unauthorized, await Get(client, "rooms"));
+        Assert.Equal(HttpStatusCode.Unauthorized, await Get(theirs, "rooms"));
         Assert.Equal(HttpStatusCode.OK, await Get(home.Client, "rooms"));
         Assert.Equal(["disable"], factory.KeycloakAdmin.AskedAbout(person));
 
-        // Their links and keys don't come back with them.
+        // Their links don't come back with them.
         Is(await Pressed(admin, person, "reactivate"), deactivated: false, pending: false);
-        Assert.Equal(HttpStatusCode.Unauthorized, await Get(script, "rooms"));
         var looked = await factory.Nobody().PostAsJsonAsync("/api/invitations/look", new JsonObject { ["token"] = (string)link["token"]! }, Stop);
         Assert.Equal("cancelled", (string)(await looked.Content.ReadFromJsonAsync<JsonObject>(Stop))!["state"]!);
     }
@@ -507,7 +503,6 @@ public class AdminTests(KitchenFactory factory) : IClassFixture<KitchenFactory>,
     public async Task A_new_password_is_long_and_shown_once()
     {
         var home = await factory.NewHousehold();
-        var script = KitchenFactory.Inside(home.Group, await factory.WithKey(home.Owner, home.Group, GroupRole.View));
         var (_, admin) = await factory.NewAdmin();
         var response = await Press(admin, home.Owner, "new-password");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -521,8 +516,6 @@ public class AdminTests(KitchenFactory factory) : IClassFixture<KitchenFactory>,
 
         Assert.DoesNotContain(factory.Logged, line => line.Contains(password));
         Assert.DoesNotContain(password, Assert.Single(await factory.Read<string>("select people::text from people where id = $1", home.Owner)));
-        // Scripts don't use the password.
-        Assert.Equal(HttpStatusCode.OK, await Get(script, "rooms"));
     }
 
     [Fact]

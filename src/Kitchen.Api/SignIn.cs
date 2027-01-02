@@ -21,12 +21,10 @@ public record SignedOut(string Url);
 /// <summary>Signs people in with Keycloak, and keeps them signed in with a cookie that the page can't read.</summary>
 public static class SignIn
 {
-    /// <summary>The names of the ways to sign in. The first is also the cookie's name.</summary>
+    /// <summary>The names of the two ways to sign in. The first is also the cookie's name.</summary>
     public const string Session = "kitchen";
     public const string Keycloak = "keycloak";
-    public const string Key = "key";
 
-    private const string SessionOrKey = "session-or-key";
     private const string IdToken = "id_token";
     internal const string AdminRole = "kitchen-admin";
 
@@ -38,11 +36,7 @@ public static class SignIn
         var (authority, client, secret) = (Needed("Authority"), Needed("ClientId"), Needed("ClientSecret"));
         var metadata = builder.Configuration["SignIn:MetadataAddress"];
 
-        // One default for both, because UseDeactivation only sees whoever the default signs in. A request with a key is the
-        // key's, good or bad, and never falls back to the cookie.
-        builder.Services.AddAuthentication(SessionOrKey).AddPolicyScheme(SessionOrKey, null, options =>
-            options.ForwardDefaultSelector = http => Keys.SentWith(http.Request) is null ? Session : Key)
-            .AddScheme<AuthenticationSchemeOptions, KeySignIn>(Key, null).AddCookie(Session, options =>
+        builder.Services.AddAuthentication(Session).AddCookie(Session, options =>
         {
             options.Cookie.Name = Session;
             options.Cookie.HttpOnly = true;
@@ -135,13 +129,13 @@ public static class SignIn
     }
 
     /// <summary>
-    /// Refuses a change that someone's browser was made to send by another site. A browser never sends an
-    /// access key without being asked to, so only a key can do without this. It goes after authentication.
+    /// Refuses a change that someone's browser was made to send by another site. It goes
+    /// after authentication.
     /// </summary>
     public static void UseSameOrigin(this WebApplication app) => app.Use(async (http, next) =>
     {
         // UseDeactivation has signed out whoever is deactivated, so they get 401 and not 403.
-        if (!http.IsSignedIn() || http.Visitor().IsKey || IsSafe(http.Request.Method) || IsFromHere(http.Request)) await next(http);
+        if (!http.IsSignedIn() || IsSafe(http.Request.Method) || IsFromHere(http.Request)) await next(http);
         else await Results.Problem("This change didn't come from Kitchen's own page.", statusCode: 403).ExecuteAsync(http);
 
         static bool IsSafe(string method) => HttpMethods.IsGet(method) || HttpMethods.IsHead(method) || HttpMethods.IsOptions(method);

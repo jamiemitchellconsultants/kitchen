@@ -116,25 +116,6 @@ public class KitchenFactory : WebApplicationFactory<Program>
         return (admin, As(admin, admin: true));
     }
 
-    /// <summary>A script with an access key of the person's, whether or not they could make it.</summary>
-    public async Task<HttpClient> WithKey(Guid person, Guid group, GroupRole role, Guid? id = null)
-    {
-        var (token, hash) = Secrets.NewToken();
-        await Run("""
-            insert into access_keys (id, group_id, person_id, name, role, key_hash, expires_at)
-            values ($1, $2, $3, 'Script', $4, $5, now() + interval '1 year')
-            """, id ?? Guid.NewGuid(), group, person, role.Text(), hash);
-        return Script($"kitchen_{token}");
-    }
-
-    /// <summary>Sends the key, and nothing that a browser would.</summary>
-    public HttpClient Script(string key)
-    {
-        var client = Nobody();
-        client.DefaultRequestHeaders.Add("Authorization", $"Bearer {key}");
-        return client;
-    }
-
     public static HttpClient Inside(Guid group, HttpClient client)
     {
         client.BaseAddress = new Uri(client.BaseAddress!, $"/api/groups/{group}/");

@@ -14,22 +14,15 @@ public static class Claims
     public const string Admin = "admin";
     /// <summary>When they signed in to Kitchen. It stays the same for as long as the session lasts.</summary>
     public const string SignedInAt = "signed_in_at";
-    /// <summary>An access key has both of these, and a person has neither.</summary>
-    public const string KeyRole = "key_role";
-    public const string KeyGroup = "key_group";
 }
 
-/// <summary>Whoever is signed in, or whose access key this is.</summary>
-public record Visitor(
-    Guid Person, string Name, string Email, bool Admin, GroupRole? KeyRole, Guid? KeyGroup, DateTime? SignedInAt)
-{
-    public bool IsKey => KeyRole is not null || KeyGroup is not null;
-}
+/// <summary>Whoever is signed in.</summary>
+public record Visitor(Guid Person, string Name, string Email, bool Admin, DateTime? SignedInAt);
 
 /// <summary>Endpoint metadata: the least that someone must be able to do in the group.</summary>
 public record Needed(GroupRole Role);
 
-/// <summary>Endpoint metadata: access keys are refused.</summary>
+/// <summary>Endpoint metadata: for people themselves, and not for a program that acts for them.</summary>
 public record PeopleOnlyPath;
 
 /// <summary>Endpoint metadata: only a signed-in admin gets in.</summary>
@@ -57,29 +50,21 @@ public static class Access
         return group;
     }
 
-    /// <summary>
-    /// Everything for admins goes in here. To anyone else who is signed in, these paths don't exist, and an admin's
-    /// access key is no admin.
-    /// </summary>
+    /// <summary>Everything for admins goes in here. To anyone else who is signed in, these paths don't exist.</summary>
     public static RouteGroupBuilder MapAdminApi(this WebApplication app)
     {
         var admin = app.MapGroup("/api/admin").WithMetadata(new AdminOnlyPath());
         ((IEndpointConventionBuilder)admin).Finally(endpoint => CheckFirst(endpoint, http => Task.FromResult(
-            http.Visitor() is { Admin: true, IsKey: false } ? null : Results.NotFound())));
+            http.Visitor().Admin ? null : Results.NotFound())));
         return admin;
     }
 
     public static TBuilder Needs<TBuilder>(this TBuilder builder, GroupRole role) where TBuilder : IEndpointConventionBuilder =>
         builder.WithMetadata(new Needed(role));
 
-    /// <summary>Refuses access keys. In a group, whether the key belongs to the group is checked first.</summary>
-    public static TBuilder PeopleOnly<TBuilder>(this TBuilder builder) where TBuilder : IEndpointConventionBuilder
-    {
+    /// <summary>Keeps this for people themselves. Nobody else can sign in yet, so there is nobody to refuse.</summary>
+    public static TBuilder PeopleOnly<TBuilder>(this TBuilder builder) where TBuilder : IEndpointConventionBuilder =>
         builder.WithMetadata(new PeopleOnlyPath());
-        builder.Finally(endpoint => CheckFirst(endpoint, http => Task.FromResult(
-            http.IsSignedIn() && http.Visitor().IsKey ? Results.Problem("An access key can't do this. Sign in instead.", statusCode: 403) : null)));
-        return builder;
-    }
 
     /// <summary>Makes every path now, so that one that doesn't say who may use it stops the start.</summary>
     public static void CheckPaths(this WebApplication app)
@@ -105,8 +90,6 @@ public static class Access
         return new(
             Guid.Parse(Claim(Claims.Sub) ?? throw new InvalidOperationException("Nobody is signed in.")),
             Claim(Claims.Name) ?? "", Claim(Claims.Email) ?? "", Claim(Claims.Admin) == "true",
-            Claim(Claims.KeyRole) is { } role ? GroupRoles.Read(role) : null,
-            Claim(Claims.KeyGroup) is { } group ? Guid.Parse(group) : null,
             Claim(Claims.SignedInAt) is { } time ? DateTime.Parse(time, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind) : null);
     }
 
@@ -132,23 +115,16 @@ public static class Access
     private static Task<bool> IsStillSignedIn(this HttpContext http)
     {
         var visitor = http.Visitor();
-        // A key has no session. A session that doesn't say when it started counts as the oldest.
-        return http.RequestServices.GetRequiredService<AccountStore>()
-            .IsActive(visitor.Person, visitor.IsKey ? null : visitor.SignedInAt ?? DateTime.UnixEpoch);
+        // A session that doesn't say when it started counts as the oldest.
+        return http.RequestServices.GetRequiredService<AccountStore>().IsActive(visitor.Person, visitor.SignedInAt ?? DateTime.UnixEpoch);
     }
 
     private static async Task<IResult?> Refusal(HttpContext http, GroupRole needed)
     {
         if (!http.IsSignedIn()) return Results.Unauthorized();
-        var visitor = http.Visitor();
         var group = Guid.Parse((string)http.Request.RouteValues["group"]!);
-        if (await http.RequestServices.GetRequiredService<AccountStore>().RoleOf(group, visitor.Person) is not { } role)
+        if (await http.RequestServices.GetRequiredService<AccountStore>().RoleOf(group, http.Visitor().Person) is not { } role)
             return Results.NotFound();
-        if (visitor.IsKey)
-        {
-            if (visitor.KeyGroup != group || visitor.KeyRole is not { } most) return Results.NotFound();
-            if (most < role) role = most;
-        }
         if (role < needed)
             return role == GroupRole.View
                 ? Results.Problem("You can look at this kitchen, but not change it.", statusCode: 403)
