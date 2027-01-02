@@ -34,7 +34,10 @@ and without the client `kitchen-sample`.
 
 Your data stays in Docker volumes. `docker compose down` keeps it; `docker compose down --volumes` deletes it, accounts
 included. [dev/keycloak/kitchen-realm.json](dev/keycloak/kitchen-realm.json) is read only when there are no accounts yet.
-Rooms from before Kitchen had sign-in go to a group called "My kitchen", which Sam owns after signing in.
+
+If you ran Kitchen before it had sign-in, your rooms are untouched in the old volume: to bring them over, start the old
+version (commit `18dab04`), choose **Export** for each room, stop it, then start this one and **Import** the files. Your
+product list and notes are not in those files.
 
 ## People and groups
 

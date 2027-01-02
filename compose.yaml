@@ -1,3 +1,6 @@
+# Not the folder's name, so that it never uses the data of a version from before sign-in.
+name: kitchen-dev
+
 services:
   db:
     image: postgres:18-alpine
