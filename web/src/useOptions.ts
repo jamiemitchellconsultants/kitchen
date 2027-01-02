@@ -1,12 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api } from './api'
 import type { DesignOption, StoredOption } from './model'
+import { useGroup } from './session'
 
 const SAVE_DELAY = 500
 const HISTORY = 100
 
-/** The options for a room, saved to the server shortly after each change, with undo. */
+/**
+ * The options for a room, saved to the server shortly after each change, with undo.
+ * Nothing changes for someone who can only view.
+ */
 export function useOptions(roomId: string | null, onError: (message: string) => void) {
+  // Each save keeps the `api` it was made with, so a change still waiting goes to its own group after another is opened.
+  const { api, canEdit } = useGroup()
   const [options, setOptions] = useState<StoredOption[] | null>(null)
   const [unsaved, setUnsaved] = useState(0)
   const latest = useRef<StoredOption[]>([])
@@ -30,7 +35,7 @@ export function useOptions(roomId: string | null, onError: (message: string) => 
       // Keep it marked as unsaved. The next change tries again.
       onError(`Your last change isn't saved. ${(e as Error).message}`)
     }
-  }, [onError])
+  }, [api, onError])
 
   useEffect(() => {
     let current = true
@@ -41,7 +46,7 @@ export function useOptions(roomId: string | null, onError: (message: string) => 
       current = false
       for (const id of [...waiting.current.keys()]) void save(id)
     }
-  }, [roomId, show, save, onError])
+  }, [api, roomId, show, save, onError])
 
   useEffect(() => {
     const flush = () => { for (const id of [...waiting.current.keys()]) void save(id, true) }
@@ -59,17 +64,17 @@ export function useOptions(roomId: string | null, onError: (message: string) => 
   /** `merge` folds a change into the one before, so that a drag or a run of typing is one undo step. */
   const change = useCallback((id: string, edit: (option: DesignOption) => DesignOption, merge = false) => {
     const before = latest.current.find(o => o.id === id)?.option
-    if (!before || before.locked) return
+    if (!canEdit || !before || before.locked) return
     const past = history.current.get(id) ?? []
     if (!merge || past.length === 0) history.current.set(id, [...past.slice(-HISTORY), before])
     put(id, edit(before))
-  }, [put])
+  }, [canEdit, put])
 
   const undo = useCallback((id: string) => {
-    if (latest.current.find(o => o.id === id)?.option.locked) return
+    if (!canEdit || latest.current.find(o => o.id === id)?.option.locked) return
     const previous = history.current.get(id)?.pop()
     if (previous) put(id, previous)
-  }, [put])
+  }, [canEdit, put])
 
   const add = useCallback((option: StoredOption) => show([...latest.current, option]), [show])
 
@@ -79,7 +84,7 @@ export function useOptions(roomId: string | null, onError: (message: string) => 
     const saved = await api.copyOption(id, `${original.option.name} (copy)`.slice(-200))
     add(saved)
     return saved
-  }, [add, save])
+  }, [api, add, save])
 
   const setLocked = useCallback(async (id: string, locked: boolean) => {
     const mark = (to: boolean) =>
@@ -95,7 +100,7 @@ export function useOptions(roomId: string | null, onError: (message: string) => 
       mark(!locked)
       throw e
     }
-  }, [show, save])
+  }, [api, show, save])
 
   const remove = useCallback(async (id: string) => {
     window.clearTimeout(waiting.current.get(id))
@@ -103,7 +108,7 @@ export function useOptions(roomId: string | null, onError: (message: string) => 
     setUnsaved(waiting.current.size)
     await api.deleteOption(id)
     show(latest.current.filter(o => o.id !== id))
-  }, [show])
+  }, [api, show])
 
   return { options, unsaved: unsaved > 0, change, undo, add, copy, setLocked, remove }
 }

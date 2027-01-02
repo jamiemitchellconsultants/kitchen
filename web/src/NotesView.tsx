@@ -1,15 +1,17 @@
 import { useEffect, useState } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { api } from './api'
-import { addressOf, bySection, linkTo, noteAddress, type Note } from './notes'
+import { addressOf, bySection, linkTo, type Note } from './notes'
+import { noteAddress } from './pages'
+import { useGroup } from './session'
 
 const day = (date: string) => new Date(date).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })
 
 /** An index of the notes, drawings and photos kept with the kitchen, and the one chosen from it. */
 export default function NotesView({ chosen, onError }: { chosen: string | null; onError: (e: string) => void }) {
+  const { api } = useGroup()
   const [notes, setNotes] = useState<Note[] | null>(null)
-  useEffect(() => { api.notes().then(setNotes, e => onError(e.message)) }, [onError])
+  useEffect(() => { api.notes().then(setNotes, e => onError(e.message)) }, [api, onError])
 
   if (!notes) return <main className="empty" />
   if (!notes.length) return <main className="empty"><p>There are no notes yet.</p></main>
@@ -41,7 +43,7 @@ export default function NotesView({ chosen, onError }: { chosen: string | null; 
 }
 
 function Viewer({ note, notes, onError }: { note: Note; notes: Note[]; onError: (e: string) => void }) {
-  const address = addressOf(note), end = note.name.split('.').at(-1)
+  const address = addressOf(useGroup().id, note), end = note.name.split('.').at(-1)
   return (
     <article>
       <p className="about">

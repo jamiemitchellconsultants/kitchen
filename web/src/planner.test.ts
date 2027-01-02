@@ -6,7 +6,7 @@ import { figuresFor, findProblems, priceOf } from './checks'
 import { clearZone, footprint, outsideBy, overlapDepth, unitsAt, wallsOf } from './geometry'
 import { defaultFinishes, frontsOf, hingeOf, type DesignOption, type Placement, type Product, type Room } from './model'
 import { mistAt } from './mist'
-import { bySection, linkTo, noteInAddress, type Note } from './notes'
+import { bySection, linkTo, type Note } from './notes'
 import { guessItem, money, placeProduct, replaceWith } from './products'
 import { snap } from './snap'
 import { areaOf, aroundCircles, circlesIn, roundedCorners, roundedFront, type Circle } from './cutout'
@@ -559,12 +559,6 @@ describe('notes', () => {
   it('put the newest baseline first, counting 10 as more than 9', () => {
     const found = bySection(['Version 9', 'Version 10', 'Version 1'].map(t => note(`${t}.json`, 'baselines', t)))
     expect(found[0].notes.map(n => n.title)).toEqual(['Version 10', 'Version 9', 'Version 1'])
-  })
-
-  it('have an address of their own, so that the back button works', () => {
-    expect(noteInAddress('')).toBeUndefined()
-    expect(noteInAddress('#notes')).toBeNull()
-    expect(noteInAddress('#notes/corner-e.png')).toBe('corner-e.png')
   })
 
   it('link to each other by name, and open other sites in a new tab', () => {

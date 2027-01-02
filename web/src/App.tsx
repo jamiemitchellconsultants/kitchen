@@ -1,13 +1,15 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { api } from './api'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { accountApi, SignedOutError, type Me } from './api'
 import { catalogue, makePlacement } from './catalogue'
 import { figuresFor, findProblems, priceOf } from './checks'
 import { FinishesEditor, NameField, UnitEditor } from './Inspector'
+import { readKitchenFile } from './kitchenFile'
 import { isInset, type DesignOption, type KitchenFile, type Placement, type Product, type StoredRoom } from './model'
-import { noteAddress, noteInAddress } from './notes'
+import { noteAddress, pageInAddress } from './pages'
 import { PlanView } from './PlanView'
 import { ProductPanel } from './ProductPanel'
 import { money, placeProduct, replaceWith } from './products'
+import { GroupProvider, groupToShow, useGroup } from './session'
 import { useOptions } from './useOptions'
 import { CameraLink, View3D, type View3DHandle, type Viewpoint } from './View3D'
 
@@ -19,26 +21,81 @@ const watchAddress = (changed: () => void) => {
   return () => window.removeEventListener('hashchange', changed)
 }
 
+const usePage = () => pageInAddress(useSyncExternalStore(watchAddress, () => window.location.hash))
+
 const metres = (mm: number) => `${(mm / 1000).toFixed(1)} m`
 
+/** Decides what to show: signing in, an invitation, or a page of one of their groups. */
 export function App() {
+  // null is signed out, and undefined is not known yet.
+  const [me, setMe] = useState<Me | null>()
+  const [groupId, setGroupId] = useState<string | null>(() => localStorage.getItem('group'))
+  // Kept here, so that it still shows if the last change to one group fails once another is open.
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    accountApi.me().then(setMe, (e: Error) => (e instanceof SignedOutError ? setMe(null) : setError(e.message)))
+  }, [])
+
+  const openGroup = (id: string) => {
+    localStorage.setItem('group', id)
+    setGroupId(id)
+  }
+
+  return (
+    <div className="app">
+      {error && <div className="error" role="alert">{error}<button onClick={() => setError(null)}>Dismiss</button></div>}
+      {window.location.pathname === '/invite' ? <StandIn>You have been invited to plan a kitchen.</StandIn>
+        : me === null ? <StandIn><a className="button" href="/sign-in">Sign in</a></StandIn>
+        : me && <SignedIn me={me} groupId={groupId} onGroup={openGroup} onError={setError} />}
+    </div>
+  )
+}
+
+/** Holds the place of a screen that isn't made yet. */
+const StandIn = ({ children }: { children: ReactNode }) => <main className="empty"><h1>Kitchen planner</h1><p>{children}</p></main>
+
+function SignedIn({ me, groupId, onGroup, onError }: {
+  me: Me; groupId: string | null; onGroup: (id: string) => void; onError: (e: string | null) => void
+}) {
+  const { page } = usePage()
+  const group = groupToShow(me.groups, groupId)
+  if (page === 'admin' && me.admin) return <StandIn>Admin</StandIn>
+  if (!group) return <StandIn>You need an invitation.</StandIn>
+  return (
+    <GroupProvider group={group}>
+      {page === 'people' ? <StandIn>People in {group.name}</StandIn> : (
+        // Starts again for each group, so that one group's rooms are never asked for in another.
+        <Kitchens key={group.id} onError={onError}>
+          {me.groups.length > 1 && (
+            <select aria-label="Group" value={group.id} onChange={e => onGroup(e.target.value)}>
+              {me.groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
+            </select>
+          )}
+        </Kitchens>
+      )}
+    </GroupProvider>
+  )
+}
+
+/** A group's rooms. `children` goes in the header, before the choice of room. */
+function Kitchens({ onError, children }: { onError: (e: string | null) => void; children: ReactNode }) {
+  const { id: groupId, api, canEdit } = useGroup()
   const [rooms, setRooms] = useState<StoredRoom[] | null>(null)
   const [roomId, setRoomId] = useState<string | null>(() => localStorage.getItem('room'))
-  const [error, setError] = useState<string | null>(null)
   const room = rooms?.find(r => r.id === roomId) ?? null
 
   useEffect(() => {
     api.rooms().then(found => {
       setRooms(found)
       setRoomId(id => (found.some(r => r.id === id) ? id : found[0]?.id ?? null))
-    }, e => setError(e.message))
-  }, [])
+    }, e => onError(e.message))
+  }, [api, onError])
   useEffect(() => { if (roomId) localStorage.setItem('room', roomId) }, [roomId])
 
   const importFile = async (file: File) => {
     try {
-      const kitchen = JSON.parse(await file.text()) as KitchenFile
-      if (!kitchen.room || !Array.isArray(kitchen.options)) throw new Error("That isn't a kitchen file.")
+      const kitchen = readKitchenFile(await file.text())
       const saved = await api.addRoom(kitchen.room)
       try {
         for (const option of kitchen.options) await api.addOption(saved.id, option)
@@ -48,12 +105,12 @@ export function App() {
       }
       setRooms(r => [saved, ...(r ?? [])])
       setRoomId(saved.id)
-      setError(null)
+      onError(null)
     } catch (e) {
-      setError(`${file.name} couldn't be imported. ${(e as Error).message}`)
+      onError(`${file.name} couldn't be imported. ${(e as Error).message}`)
     }
   }
-  const importButton = (
+  const importButton = canEdit && (
     <label className="button">
       Import
       <input type="file" accept=".json" onChange={e => {
@@ -64,29 +121,34 @@ export function App() {
     </label>
   )
 
+  if (room) {
+    return (
+      <Planner key={groupId + room.id} stored={room} onError={onError}>
+        {children}
+        <select aria-label="Room" value={room.id} onChange={e => setRoomId(e.target.value)}>
+          {rooms!.map(r => <option key={r.id} value={r.id}>{r.room.name}</option>)}
+        </select>
+        {importButton}
+      </Planner>
+    )
+  }
   return (
-    <div className="app">
-      {error && <div className="error" role="alert">{error}<button onClick={() => setError(null)}>Dismiss</button></div>}
-      {room ? (
-        <Planner key={room.id} stored={room} onError={setError}>
-          <select aria-label="Room" value={room.id} onChange={e => setRoomId(e.target.value)}>
-            {rooms!.map(r => <option key={r.id} value={r.id}>{r.room.name}</option>)}
-          </select>
-          {importButton}
-        </Planner>
-      ) : rooms && (
+    <>
+      {children && <header><h1>Kitchen planner</h1>{children}</header>}
+      {rooms && (
         <main className="empty">
           <h1>No rooms yet</h1>
-          <p>Send a scan from your phone and reload this page, or import a kitchen file.</p>
+          {canEdit && <p>Import a kitchen file, or a room file shared from your phone.</p>}
           {importButton}
         </main>
       )}
-    </div>
+    </>
   )
 }
 
-function Planner({ stored, onError, children }: { stored: StoredRoom; onError: (e: string) => void; children: React.ReactNode }) {
+function Planner({ stored, onError, children }: { stored: StoredRoom; onError: (e: string) => void; children: ReactNode }) {
   const { room } = stored
+  const { api, canEdit } = useGroup()
   const { options, unsaved, change, undo, add, copy, setLocked, remove } = useOptions(stored.id, onError)
   const [chosen, setChosen] = useState<string | null>(null)
   const [other, setOther] = useState<string | null>(null)
@@ -94,13 +156,13 @@ function Planner({ stored, onError, children }: { stored: StoredRoom; onError: (
   const [hideWallUnits, setHideWallUnits] = useState(false)
   const [link] = useState(() => new CameraLink())
   const view = useRef<View3DHandle>(null)
-  const note = noteInAddress(useSyncExternalStore(watchAddress, () => window.location.hash))
-  const reading = note !== undefined
+  const page = usePage()
+  const reading = page.page === 'notes'
   const lastEdit = useRef('')
 
   const current = options?.find(o => o.id === chosen) ?? options?.[0] ?? null
   const compared = options?.find(o => o.id === other && o.id !== current?.id) ?? null
-  const locked = current?.option.locked ?? false
+  const locked = !canEdit || (current?.option.locked ?? false)
   const placements = current?.option.placements ?? []
   const unit = selected === null ? null : placements[selected] ?? null
   const problems = useMemo(() => findProblems(room, placements), [room, placements])
@@ -169,19 +231,19 @@ function Planner({ stored, onError, children }: { stored: StoredRoom; onError: (
         {children}
         <button onClick={exportFile} disabled={!options}>Export</button>
         <a className="button" href={reading ? '#' : noteAddress()}>{reading ? 'Back to the plan' : 'Notes'}</a>
-        <span className="status" role="status">{unsaved ? 'Saving…' : 'Saved'}</span>
+        <span className="status" role="status">{!canEdit ? 'View only' : unsaved ? 'Saving…' : 'Saved'}</span>
       </header>
-      {reading ? <Suspense fallback={<main className="empty" />}><NotesView chosen={note} onError={onError} /></Suspense> : <>
+      {reading ? <Suspense fallback={<main className="empty" />}><NotesView chosen={page.note} onError={onError} /></Suspense> : <>
       <nav aria-label="Options">
         {options?.map(o => (
           <button key={o.id} className="tab" aria-current={o.id === current?.id} onClick={() => choose(o.id)}>
             {o.option.locked && <LockIcon />}{o.option.name}
           </button>
         ))}
-        <button onClick={newOption}>New option</button>
+        {canEdit && <button onClick={newOption}>New option</button>}
       </nav>
 
-      {!current ? <main className="empty">{options && <p>This room has no options yet. Add one to start.</p>}</main> : (
+      {!current ? <main className="empty">{options && <p>This room has no options yet.{canEdit && ' Add one to start.'}</p>}</main> : (
         <div className="workspace">
           <aside className="left">
             <ProductPanel
@@ -190,7 +252,7 @@ function Planner({ stored, onError, children }: { stored: StoredRoom; onError: (
             />
             <section>
               <h2>Add a unit</h2>
-              {locked && <p className="hint">This option is locked. Copy it to try changes.</p>}
+              {locked && <p className="hint">{canEdit ? 'This option is locked. Copy it to try changes.' : 'You can look at this kitchen, but not change it.'}</p>}
               <ul className="catalogue">
                 {catalogue.map(item => (
                   <li key={item.name}>
@@ -262,14 +324,14 @@ function Planner({ stored, onError, children }: { stored: StoredRoom; onError: (
                 <label className="wide">Notes<textarea rows={3} value={current.option.notes}
                   onChange={e => edit(o => ({ ...o, notes: e.target.value }), 'notes')} /></label>
               </fieldset>
-              <div className="buttons">
+              {canEdit && <div className="buttons">
                 <button onClick={() => attempt(copy(current.id).then(o => choose(o.id)))}>Copy option</button>
                 <button onClick={() => attempt(setLocked(current.id, !locked))}>{locked ? 'Unlock' : 'Lock'}</button>
                 <button disabled={locked} onClick={() => { undo(current.id); setSelected(null); lastEdit.current = '' }}>Undo</button>
                 <button className="danger" disabled={locked} onClick={() => {
                   if (window.confirm(`Delete "${current.option.name}"? You can't undo this.`)) attempt(remove(current.id).then(() => choose('')))
                 }}>Delete option</button>
-              </div>
+              </div>}
             </section>
             <FinishesEditor option={current.option} locked={locked} onChange={f => edit(o => ({ ...o, finishes: f }), 'finishes')} />
           </aside>

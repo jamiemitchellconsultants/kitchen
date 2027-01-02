@@ -1,8 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { api } from './api'
 import { catalogue } from './catalogue'
 import type { Product, ProductDetails, StoredProduct } from './model'
 import { guessItem, itemFor, missing, money, shopOf } from './products'
+import { useGroup } from './session'
 
 type Draft = { id?: string; note: string; found: ProductDetails; type: string }
 
@@ -15,12 +15,13 @@ export function ProductPanel({ canReplace, locked, onAdd, onReplace, onError }: 
   onReplace: (product: Product) => void
   onError: (message: string) => void
 }) {
+  const { api, canEdit } = useGroup()
   const [products, setProducts] = useState<StoredProduct[]>([])
   const [link, setLink] = useState('')
   const [reading, setReading] = useState(false)
   const [draft, setDraft] = useState<Draft | null>(null)
 
-  useEffect(() => { api.products().then(setProducts, (e: Error) => onError(e.message)) }, [onError])
+  useEffect(() => { api.products().then(setProducts, (e: Error) => onError(e.message)) }, [api, onError])
 
   const read = async (e: FormEvent) => {
     e.preventDefault()
@@ -64,12 +65,16 @@ export function ProductPanel({ canReplace, locked, onAdd, onReplace, onError }: 
   return (
     <section>
       <h2>Your products</h2>
-      <form className="link" onSubmit={read}>
-        <input type="url" aria-label="Link to a product" placeholder="Paste a product link" value={link} onChange={e => setLink(e.target.value)} />
-        <button disabled={reading || !link.trim()}>{reading ? 'Reading…' : 'Read'}</button>
-      </form>
-      {draft && <ProductForm key={draft.id ?? draft.note} draft={draft} onSave={save} onCancel={() => setDraft(null)} />}
-      {!draft && products.length === 0 && <p className="quiet">Paste a link from a shop's website to use the real thing, with its size and price.</p>}
+      {canEdit && (
+        <form className="link" onSubmit={read}>
+          <input type="url" aria-label="Link to a product" placeholder="Paste a product link" value={link} onChange={e => setLink(e.target.value)} />
+          <button disabled={reading || !link.trim()}>{reading ? 'Reading…' : 'Read'}</button>
+        </form>
+      )}
+      {canEdit && draft && <ProductForm key={draft.id ?? draft.note} draft={draft} onSave={save} onCancel={() => setDraft(null)} />}
+      {!draft && products.length === 0 && (
+        <p className="quiet">{canEdit ? "Paste a link from a shop's website to use the real thing, with its size and price." : 'There are no products yet.'}</p>
+      )}
       <ul className="products">
         {products.map(stored => {
           const { product: p } = stored
@@ -82,12 +87,12 @@ export function ProductPanel({ canReplace, locked, onAdd, onReplace, onError }: 
                   {p.price === undefined ? 'No price' : money(p.price)} · {p.width} × {p.depth} × {p.height}
                   {p.url && <> · <a href={p.url} target="_blank" rel="noreferrer">{shopOf(p.url)}</a></>}
                 </span>
-                <span className="buttons">
+                {canEdit && <span className="buttons">
                   <button disabled={locked} onClick={() => onAdd(p)}>Add</button>
                   <button disabled={locked || !canReplace} title={locked ? 'This option is locked' : canReplace ? `Put this in place of ${canReplace}` : 'Select a unit first'} onClick={() => onReplace(p)}>Replace selected</button>
                   <button onClick={() => setDraft({ id: stored.id, found: p, type: itemFor(p)?.name ?? '', note: '' })}>Edit</button>
                   <button className="danger" onClick={() => void remove(stored)}>Remove</button>
-                </span>
+                </span>}
               </div>
             </li>
           )
@@ -106,6 +111,7 @@ function describe(found: ProductDetails): string {
 const sizes = [['width', 'Width'], ['depth', 'Depth'], ['height', 'Height']] as const
 
 function ProductForm({ draft, onSave, onCancel }: { draft: Draft; onSave: (p: Product) => void; onCancel: () => void }) {
+  const { api } = useGroup()
   const text = (value?: string | number) => (value === undefined ? '' : String(value))
   const [note, setNote] = useState(draft.note)
   const [type, setType] = useState(draft.type)

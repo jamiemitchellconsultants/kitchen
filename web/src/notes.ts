@@ -1,3 +1,5 @@
+import { noteAddress } from './pages'
+
 export const sections = {
   notes: 'Notes', drawings: 'Drawings', pictures: 'Pictures', photos: 'Photos', baselines: 'Baseline history',
 }
@@ -12,7 +14,7 @@ export type Note = {
   size: number
 }
 
-export const addressOf = (note: Note) => `/api/notes/${note.name}`
+export const addressOf = (groupId: string, note: Note) => `/api/groups/${groupId}/notes/${note.name}`
 
 /** Notes under the title of their section, in order, with the newest baseline first. */
 export function bySection(notes: Note[]): { title: string; notes: Note[] }[] {
@@ -22,15 +24,6 @@ export function bySection(notes: Note[]): { title: string; notes: Note[] }[] {
     notes: notes.filter(n => n.section === section)
       .sort((a, b) => order.compare(a.title, b.title) * (section === 'baselines' ? -1 : 1)),
   })).filter(s => s.notes.length)
-}
-
-const ADDRESS = '#notes'
-export const noteAddress = (name?: string) => (name ? `${ADDRESS}/${name}` : ADDRESS)
-
-/** Which note the page's address asks for: null for the list, or undefined for the planner. */
-export function noteInAddress(hash: string): string | null | undefined {
-  if (hash === ADDRESS) return null
-  return hash.startsWith(`${ADDRESS}/`) ? hash.slice(ADDRESS.length + 1) : undefined
 }
 
 /** Where a link in a note goes. Notes link to each other by name. A link to nothing known is left as plain text. */
