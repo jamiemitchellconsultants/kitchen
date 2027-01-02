@@ -207,7 +207,7 @@ that runs Kitchen. The simulator can't scan, so choose **Try an example room**.
 any that are off.
 
 **3. Send.** Press **Send** and sign in. The app can read, add and correct rooms, and nothing else. You stay signed in for as long
-as you use it at least every 30 days. **Open in Kitchen** then opens the planner.
+as you use it at least every 30 days. **Open in Kitchen** then opens the room in the planner, where you sign in separately.
 
 If you correct the scan and send it again, the app asks whether to update the room or to save a new one. Updating changes the
 walls, doors, windows and height. Services, door hinges and designs stay as they are in Kitchen. If someone changed the room
