@@ -5,7 +5,7 @@ Scan a kitchen, then generate and compare design options for it. Several househo
 | Step | What it adds | Status |
 | --- | --- | --- |
 | 1. Foundations | Room format, API and database in Docker | Built |
-| 2. Scanner | iPhone app that scans the room and shares it as a file to import | Built, and used on a real room. It can't sign in yet, so it can't send the scan itself |
+| 2. Scanner | iPhone app that scans the room and sends it to your group | Built, and used on a real room |
 | 3. Planner | Browser app to lay out units and see each option in 3D | Built |
 | 4. Product finder | Real products, with sizes and prices, in place of generic units | Built |
 | 5. Sign-in | Accounts, private groups and invitations | Built |
@@ -163,24 +163,40 @@ The other two clients sign in through the browser. They use the authorization co
 
 ## Scan your kitchen
 
-You need a Mac with Xcode 16 or later, and an iPhone Pro with LiDAR running iOS 17 or later. The app can't sign in yet, so
-it can't send a scan to Kitchen. It shares a file instead, which you import.
+You need a Mac with Xcode 16 or later, and an iPhone Pro with LiDAR running iOS 17 or later. To send a room you also need
+a Kitchen that the phone can reach over https. Without one, the app can still share a room as a file.
 
-**1. Install the app.** Find your team ID under Membership at <https://developer.apple.com/account>, then run
-this. Git ignores the file that it makes.
+**1. Install the app.** Find your team ID under Membership at <https://developer.apple.com/account>. Put it here with the
+addresses of your Kitchen and of its Keycloak realm, leaving out `https://`, because `//` starts a comment in this file. Git
+ignores the file.
 
 ```bash
-echo "DEVELOPMENT_TEAM = YOUR_TEAM_ID" > ios/Local.xcconfig
+cat > ios/Local.xcconfig <<'END'
+DEVELOPMENT_TEAM = YOUR_TEAM_ID
+KITCHEN_SITE = kitchen.example.test
+KITCHEN_REALM = auth.example.test/realms/kitchen
+END
 open ios/KitchenScanner.xcodeproj
 ```
 
 Connect the iPhone, choose it at the top of the Xcode window, and press Run. The phone may ask you to
 turn on Developer Mode first.
 
-**2. Scan, check and share.** Walk slowly round the room, then tap Done. Compare the measurements with a
-tape measure and correct any that are off. Use **Share the room file** to send it to your Mac, such as with AirDrop,
-then choose **Import** in the planner. If the scan comes out wrong, use **Share the raw scan** to keep the original,
-so that the conversion can be fixed without scanning again.
+To try it without a phone, use `localhost:8080` and `localhost:8081/realms/kitchen`, and run it in the simulator on the Mac
+that runs Kitchen. The simulator can't scan, so choose **Try an example room**.
+
+**2. Scan and check.** Walk slowly round the room, then tap Done. Compare the measurements with a tape measure and correct
+any that are off.
+
+**3. Send.** Press **Send** and sign in. The app can read, add and correct rooms, and nothing else. You stay signed in for as long
+as you use it at least every 30 days. **Open in Kitchen** then opens the planner.
+
+If you correct the scan and send it again, the app asks whether to update the room or to save a new one. Updating changes the
+walls, doors, windows and height. Services, door hinges and designs stay as they are in Kitchen. If someone changed the room
+in Kitchen since you sent it, the app says so first. A fresh scan is always a new room.
+
+**Share the room file** gives you a file for **Import** in the planner instead. If the scan comes out wrong, use **Share the
+raw scan** to keep the original, so that the conversion can be fixed without scanning again.
 
 The app joins the scanned walls into one closed outline. It turns curved walls into straight ones, and
 it can go wrong if the scan strays into another room, so stay inside the kitchen.

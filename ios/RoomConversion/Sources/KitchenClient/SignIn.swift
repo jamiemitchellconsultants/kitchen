@@ -27,6 +27,11 @@ public struct Site: Sendable {
 
     private static func isLocal(_ url: URL?) -> Bool { url?.host() == "localhost" }
 
+    /// The page of the planner that opens a room.
+    public func address(of sent: Sent) -> URL {
+        URL(string: "\(kitchen.absoluteString)/#room/\(sent.group.uuidString.lowercased())/\(sent.room.uuidString.lowercased())")!
+    }
+
     func signIn(_ step: String) -> URL { realm.appending(path: "protocol/openid-connect/\(step)") }
 }
 
@@ -41,6 +46,8 @@ public enum SignInError: Error, Equatable {
 public struct SignInRequest: Sendable {
     static let client = "kitchen-scanner"
     static let returnAddress = "com.jamiemitchellconsultants.kitchenscanner:/signed-in"
+    /// What the address that a sign-in comes back to starts with.
+    public static let scheme = String(returnAddress.prefix { $0 != ":" })
 
     public let address: URL
     let verifier: Secret

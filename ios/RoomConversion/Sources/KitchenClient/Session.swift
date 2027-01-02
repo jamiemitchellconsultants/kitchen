@@ -129,9 +129,7 @@ public actor Session {
     }
 
     private func stored<T>(_ use: () throws -> T) throws -> T {
-        do { return try use() } catch {
-            throw KitchenError.refused("This phone's keychain can't be used just now. Unlock the phone and try again.")
-        }
+        do { return try use() } catch { throw KitchenError.keychain }
     }
 
     // MARK: - Requests
@@ -168,5 +166,5 @@ public actor Session {
     }
 }
 
-/// In seconds. A phone at the edge of its signal can be slow.
-let requestTimeout: TimeInterval = 30
+/// In seconds.
+let requestTimeout: TimeInterval = 20

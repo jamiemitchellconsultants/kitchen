@@ -1,18 +1,22 @@
+import KitchenClient
 import RoomPlan
 import SwiftUI
 
 struct HomeView: View {
     @EnvironmentObject private var store: DraftStore
+    let sender: Sender?
     @State private var scanning = false
     @State private var confirmingReplace = false
 
     var body: some View {
         Group {
             if store.draft != nil {
-                ReviewView()
+                ReviewView(sender: sender)
                     .toolbar {
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Button("New scan") { confirmingReplace = true }
+                        if RoomCaptureSession.isSupported {
+                            ToolbarItem(placement: .topBarTrailing) {
+                                Button("New scan") { confirmingReplace = true }
+                            }
                         }
                     }
             } else {
@@ -21,12 +25,12 @@ struct HomeView: View {
                 } description: {
                     Text("Clear the floor edges and open the blinds. Walk slowly round the room, pointing the phone at each wall from floor to ceiling.")
                 } actions: {
-                    Button("Scan the kitchen") { scanning = true }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(!RoomCaptureSession.isSupported)
-                    if !RoomCaptureSession.isSupported {
-                        Text("Scanning needs an iPhone or iPad with LiDAR.")
+                    if RoomCaptureSession.isSupported {
+                        Button("Scan the kitchen") { scanning = true }.buttonStyle(.borderedProminent)
+                    } else {
+                        Text("Scanning needs an iPhone Pro. You can try the example room.")
                     }
+                    Button("Try an example room") { store.draft = .example }
                 }
             }
         }
@@ -36,7 +40,7 @@ struct HomeView: View {
         .confirmationDialog("Replace this room?", isPresented: $confirmingReplace, titleVisibility: .visible) {
             Button("Scan and replace", role: .destructive) { scanning = true }
         } message: {
-            Text("When the new scan finishes, it replaces the room on this phone, including your corrections. Rooms already sent to your Mac stay there.")
+            Text("When the new scan finishes, it replaces the room on this phone, including your corrections. Rooms already sent to Kitchen stay there.")
         }
     }
 }

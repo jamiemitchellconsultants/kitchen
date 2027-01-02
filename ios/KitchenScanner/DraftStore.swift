@@ -1,17 +1,11 @@
 import Foundation
+import KitchenClient
 import RoomConversion
 import RoomPlan
 
-/// The room being checked. There is one at a time, saved on the phone after every change.
-struct Draft: Codable {
-    var room: Room
-    var warnings: [String]
-    /// Set once the room has been sent, so that sending again updates it.
-    var serverID: UUID?
-}
-
+/// Keeps the draft on the phone, and saves it after every change.
 @MainActor
-final class DraftStore: ObservableObject {
+final class DraftStore: ObservableObject, DraftHolder {
     @Published var draft: Draft? {
         didSet { save() }
     }
@@ -36,8 +30,9 @@ final class DraftStore: ObservableObject {
         draft = Draft(room: converted.room, warnings: converted.warnings)
     }
 
+    /// Nil for the example room, which has none.
     var rawScan: URL? {
-        FileManager.default.fileExists(atPath: Self.rawFile.path()) ? Self.rawFile : nil
+        draft?.room.source == .scanned && FileManager.default.fileExists(atPath: Self.rawFile.path()) ? Self.rawFile : nil
     }
 
     func roomFile() -> URL? {

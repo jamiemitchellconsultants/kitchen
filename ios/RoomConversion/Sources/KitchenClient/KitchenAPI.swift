@@ -18,7 +18,7 @@ public struct Membership: Codable, Equatable, Sendable {
 }
 
 /// Whoever is signed in.
-public struct Me: Codable, Sendable {
+public struct Me: Codable, Equatable, Sendable {
     public let id: UUID
     public let name: String
     public let email: String
@@ -51,8 +51,12 @@ public enum KitchenError: Error, Equatable {
     /// The room was changed in Kitchen, at this time, since the phone last saw it. Nothing was saved.
     case changed(at: String)
     case gone
+    /// The id of a new room is in use, or there is no space for another room.
+    case taken(String)
     case notAllowed(String)
     case refused(String)
+
+    static let keychain = refused("This phone's keychain can't be used just now. Unlock the phone and try again.")
 }
 
 /// What the app asks Kitchen for. Everything it throws is a `KitchenError`.
@@ -88,7 +92,8 @@ public struct KitchenAPI: Sendable {
         try await request("GET", rooms(group).appending(path: id.uuidString))
     }
 
-    /// Adds a room under an id that the app chose. To try again, use the same id: Kitchen gives back the room it has.
+    /// Adds a room under an id that the app chose. To try again, use the same id: Kitchen gives back the room it has, or
+    /// answers `taken` if that is no longer the same.
     public func add(_ room: Room, id: UUID, to group: UUID) async throws -> StoredRoom {
         try await request("POST", rooms(group).appending(queryItems: [URLQueryItem(name: "id", value: id.uuidString)]), room)
     }
@@ -122,6 +127,7 @@ public struct KitchenAPI: Sendable {
         let problem = try? JSONDecoder().decode(Problem.self, from: data)
         if status == 404 { return .gone }
         if status == 403 { return .notAllowed(problem?.detail ?? "You can't do this in Kitchen.") }
+        if status == 409, problem?.code == nil { return .taken(problem?.detail ?? "Kitchen can't save this room.") }
         if status == 409, problem?.code == "changed", let at = problem?.changedAt { return .changed(at: at) }
         let fields = (problem?.errors ?? [:]).sorted { $0.key < $1.key }.map { "\($0.key): \($0.value.joined(separator: " "))" }
         return .refused(fields.isEmpty ? problem?.detail ?? "Kitchen answered with error \(status)." : fields.joined(separator: "\n"))

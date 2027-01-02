@@ -10,7 +10,7 @@ private let (family, parents, neighbours) = (
 private let familyToView = Membership(id: family.id, name: family.name, role: .view)
 private let roomID = UUID()
 private let (then, later) = ("2027-01-02T10:11:12.1234567Z", "2027-01-03T08:00:00.5Z")
-private let sent = Sent(group: family.id, room: roomID, seen: then)
+private let sent = Sent(group: family.id, groupName: family.name, room: roomID, seen: then)
 
 private func me(_ groups: Membership...) -> Me {
     Me(id: UUID(), name: "Jo Smith", email: "jo@example.test", groups: groups)
@@ -40,7 +40,7 @@ private let name = "Sample kitchen (made up)"
     (me(familyToView, parents), sent, found(then),
      .onlyNew(to: [parents], why: "You can look at the rooms in Smith family now, but not change them.")),
     (me(familyToView), sent, nil, .viewOnly),
-    (me(parents), sent, .failure(.gone), .onlyNew(to: [parents], why: "You're no longer in the group that you sent it to.")),
+    (me(parents), sent, .failure(.gone), .onlyNew(to: [parents], why: "You're not in the group that it was sent to.")),
 ] as [(Me?, Sent?, Result<StoredRoom, KitchenError>?, SendStep)])
 func whatHappensNext(_ me: Me?, _ sent: Sent?, _ found: Result<StoredRoom, KitchenError>?, _ step: SendStep) {
     #expect(nextStep(me: me, sent: sent, found: found) == step)
@@ -125,7 +125,7 @@ private func object(_ data: Data?) throws -> NSDictionary {
 
 @Test(arguments: [
     (409, #"{"detail":"It changed.","code":"changed","changedAt":"2027-01-03T08:00:00.5Z"}"#, .changed(at: later)),
-    (409, #"{"detail":"This id is taken."}"#, .refused("This id is taken.")),
+    (409, #"{"detail":"This id is taken."}"#, .taken("This id is taken.")),
     (409, #"{"detail":"It changed.","code":"changed"}"#, .refused("It changed.")),
     (404, "", .gone),
     (403, #"{"detail":"You can look at this kitchen, but not change it."}"#, .notAllowed("You can look at this kitchen, but not change it.")),
