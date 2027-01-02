@@ -27,7 +27,7 @@ public static class Schema
             deactivated_at timestamptz,
             -- Anyone who signed in at or before this has to sign in again.
             sessions_from timestamptz,
-            -- Keycloak hasn't yet confirmed the last deactivation or reactivation.
+            -- Deactivated here, but Keycloak hasn't shut the account yet.
             keycloak_pending boolean not null default false);
         create table if not exists groups (
             id uuid primary key,

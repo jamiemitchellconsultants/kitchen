@@ -123,42 +123,57 @@ public class AdminTests(KitchenFactory factory) : IClassFixture<KitchenFactory>,
         var (home, browser) = (await factory.NewHousehold(), factory.Browser());
         var (_, admin) = await factory.NewAdmin();
         await Pressed(admin, home.Owner, "deactivate");
-        factory.KeycloakAdmin.GoAway();
-        Is(await Pressed(admin, home.Owner, "reactivate"), deactivated: false, pending: true);
+        Is(await Pressed(admin, home.Owner, "reactivate"), deactivated: false, pending: false);
+        Assert.Equal(["disable", "enable"], factory.KeycloakAdmin.AskedAbout(home.Owner));
         await factory.SignInAs(browser, home.Owner);
         Assert.Equal(HttpStatusCode.OK, await Get(browser, $"/api/groups/{home.Group}/rooms"));
-
-        factory.KeycloakAdmin.ComeBack();
-        Is(await Pressed(admin, home.Owner, "reactivate"), deactivated: false, pending: false);
-        Assert.Equal(["disable", "enable", "enable"], factory.KeycloakAdmin.AskedAbout(home.Owner));
-        Assert.Equal(HttpStatusCode.OK, await Get(browser));
     }
 
     [Fact]
-    public async Task Keycloak_may_have_done_half_of_it_so_undoing_it_is_still_asked_for()
+    public async Task Without_Keycloak_nobody_is_reactivated()
+    {
+        var (home, browser) = (await factory.NewHousehold(), factory.Browser());
+        var (_, admin) = await factory.NewAdmin();
+        await Pressed(admin, home.Owner, "deactivate");
+        factory.KeycloakAdmin.GoAway();
+        var response = await Press(admin, home.Owner, "reactivate");
+        Assert.Equal(HttpStatusCode.BadGateway, response.StatusCode);
+        Assert.Equal("Keycloak didn't confirm it, so this person is still deactivated. Try again in a minute.",
+            (string)(await response.Content.ReadFromJsonAsync<JsonObject>(Stop))!["detail"]!);
+        await factory.SignInAs(browser, home.Owner);
+        foreach (var client in new[] { home.Client, browser }) Assert.Equal(HttpStatusCode.Unauthorized, await Get(client));
+
+        factory.KeycloakAdmin.ComeBack();
+        Is(await Pressed(admin, home.Owner, "reactivate"), deactivated: false, pending: false);
+    }
+
+    [Fact]
+    public async Task Reactivating_someone_active_changes_nothing_and_asks_nobody()
     {
         var home = await factory.NewHousehold();
         var (_, admin) = await factory.NewAdmin();
-        factory.KeycloakAdmin.GoAway();
-        await Pressed(admin, home.Owner, "deactivate");
-        // The account may be disabled, with only its sessions left to end.
-        Is(await Pressed(admin, home.Owner, "reactivate"), deactivated: false, pending: true);
+        Task<List<string>> Row() => factory.Read<string>("select people::text from people where id = $1", home.Owner);
+        var before = await Row();
+        Is(await Pressed(admin, home.Owner, "reactivate"), deactivated: false, pending: false);
+        Assert.Equal(before, await Row());
+        Assert.Empty(factory.KeycloakAdmin.AskedAbout(home.Owner));
+        Assert.Equal(HttpStatusCode.OK, await Get(home.Client));
     }
 
     [Theory]
     [InlineData("nothing")]
     [InlineData("all but ending sessions")]
-    public async Task Reactivating_ends_the_Keycloak_sessions_that_deactivating_could_not(string answered)
+    public async Task Reactivating_ends_Keycloaks_sessions_before_it_lets_anyone_in(string answered)
     {
         // Kitchen's own client, and an account on the other side that a lost phone is still signed in to.
         var (enabled, signedIn, away) = (true, true, true);
+        static bool IsLogout(HttpRequestMessage request) => request.RequestUri!.AbsolutePath.EndsWith("/logout", StringComparison.Ordinal);
         var network = new KeycloakNetwork
         {
             Answer = request =>
             {
-                var logout = request.RequestUri!.AbsolutePath.EndsWith("/logout", StringComparison.Ordinal);
-                if (away && (logout || answered == "nothing")) return new(HttpStatusCode.BadGateway);
-                if (logout) signedIn = false;
+                if (away && (IsLogout(request) || answered == "nothing")) return new(HttpStatusCode.BadGateway);
+                if (IsLogout(request)) signedIn = false;
                 else enabled = request.Content!.ReadAsStringAsync(Stop).Result.Contains("true");
                 return new(HttpStatusCode.NoContent);
             },
@@ -167,51 +182,107 @@ public class AdminTests(KitchenFactory factory) : IClassFixture<KitchenFactory>,
         using var keycloak = new Keycloak(settings, TimeProvider.System, network);
         await using var api = new KitchenFactory { OtherKeycloakAdmin = keycloak };
         var (home, (_, admin)) = (await api.NewHousehold(), await api.NewAdmin());
-
         Is(await Pressed(admin, home.Owner, "deactivate"), deactivated: true, pending: true);
-        Is(await Pressed(admin, home.Owner, "reactivate"), deactivated: false, pending: true);
-        Assert.True(signedIn);
-        // It stays disabled for as long as the phone is signed in.
-        Assert.Equal(answered == "nothing", enabled);
+
+        Assert.Equal(HttpStatusCode.BadGateway, (await Press(admin, home.Owner, "reactivate")).StatusCode);
+        Assert.Equal((answered == "nothing", true), (enabled, signedIn));
 
         away = false;
+        var order = new List<string>();
+        var phone = api.Browser();
+        network.Before = async request =>
+        {
+            order.Add(IsLogout(request) ? "end sessions" : "enable");
+            Assert.True((await api.Read<bool>("select deactivated_at is not null from people where id = $1", home.Owner)).Single());
+            await api.SignInAs(phone, home.Owner);
+            Assert.Equal(HttpStatusCode.Unauthorized, await Get(phone));
+        };
         Is(await Pressed(admin, home.Owner, "reactivate"), deactivated: false, pending: false);
+        Assert.Equal(["end sessions", "enable"], order);
         Assert.Equal((true, false), (enabled, signedIn));
+        Assert.Equal(HttpStatusCode.Unauthorized, await Get(phone));
     }
 
     [Fact]
-    public async Task Keycloak_is_told_last_what_was_saved_last()
+    public async Task A_sign_in_from_before_reactivating_ends_with_it()
+    {
+        // Keycloak gave out the tokens before it ended the sessions, and Kitchen looks at them only afterwards.
+        await using var api = new KitchenFactory();
+        var (home, browser) = (await api.NewHousehold(), api.Browser());
+        var (_, admin) = await api.NewAdmin();
+        await Pressed(admin, home.Owner, "deactivate");
+        api.Keycloak.Meanwhile = () => Pressed(admin, home.Owner, "reactivate");
+        await api.SignInAs(browser, home.Owner);
+        Assert.Equal(HttpStatusCode.Unauthorized, await Get(browser));
+
+        api.Keycloak.Meanwhile = null;
+        await api.SignInAs(browser, home.Owner);
+        Assert.Equal(HttpStatusCode.OK, await Get(browser));
+    }
+
+    /// <summary>Makes Keycloak wait before it answers this. Gives when it has been asked, and what lets it answer.</summary>
+    private (Task Asked, TaskCompletionSource Finish) Hold(string held)
+    {
+        var (asked, finish) = (new TaskCompletionSource(), new TaskCompletionSource());
+        factory.KeycloakAdmin.Before = (what, _) =>
+        {
+            if (what != held) return Task.CompletedTask;
+            asked.TrySetResult();
+            return finish.Task;
+        };
+        return (asked.Task.WaitAsync(TimeSpan.FromSeconds(10), Stop), finish);
+    }
+
+    /// <summary>Waits until this many calls about the person are waiting for their turn with Keycloak.</summary>
+    private Task TurnIsAwaited(Guid person, int by) => KitchenFactory.Until(async () => (await factory.Read<long>("""
+        select count(*) from pg_locks where locktype = 'advisory' and not granted
+            and (classid::bigint << 32 | objid::bigint) = hashtextextended($1, 0)
+        """, person.ToString())).Single() == by);
+
+    [Fact]
+    public async Task Deactivating_while_Keycloak_is_asked_to_reactivate_wins()
+    {
+        var home = await factory.NewHousehold();
+        var (_, admin) = await factory.NewAdmin();
+        await Pressed(admin, home.Owner, "deactivate");
+        var (asked, finish) = Hold("enable");
+        var first = Pressed(admin, home.Owner, "reactivate");
+        await asked;
+        // One that hasn't had its turn yet was pressed before too.
+        var second = Pressed(admin, home.Owner, "reactivate");
+        await TurnIsAwaited(home.Owner, by: 1);
+        var deactivating = Pressed(admin, home.Owner, "deactivate");
+        await TurnIsAwaited(home.Owner, by: 2);
+        finish.SetResult();
+
+        Is(await deactivating, deactivated: true, pending: false);
+        foreach (var reactivating in new[] { first, second }) Assert.True((bool)(await reactivating)["deactivated"]!);
+        Assert.Equal(["disable", "enable", "disable"], factory.KeycloakAdmin.AskedAbout(home.Owner));
+        Assert.Equal(HttpStatusCode.Unauthorized, await Get(home.Client));
+    }
+
+    [Fact]
+    public async Task Reactivating_while_Keycloak_is_asked_to_deactivate_comes_after()
     {
         var home = await factory.NewHousehold();
         var (by, admin) = await factory.NewAdmin();
-        var (started, finish) = (new TaskCompletionSource(), new TaskCompletionSource());
-        factory.KeycloakAdmin.Before = async (what, _) =>
-        {
-            if (what != "disable") return;
-            started.SetResult();
-            await finish.Task;
-        };
+        var (asked, finish) = Hold("disable");
         var deactivating = Pressed(admin, home.Owner, "deactivate");
-        await started.Task.WaitAsync(TimeSpan.FromSeconds(10), Stop);
+        await asked;
         var reactivating = Pressed(admin, home.Owner, "reactivate");
-        await KitchenFactory.Until(async () =>
-            (await factory.Read<bool>("select deactivated_at is null from people where id = $1", home.Owner)).Single());
-        Assert.Equal(["disable"], factory.KeycloakAdmin.AskedAbout(home.Owner));
+        await TurnIsAwaited(home.Owner, by: 1);
+        Assert.Equal(HttpStatusCode.Unauthorized, await Get(home.Client));
         finish.SetResult();
+
         await deactivating;
         Is(await reactivating, deactivated: false, pending: false);
         Assert.Equal(["disable", "enable"], factory.KeycloakAdmin.AskedAbout(home.Owner));
 
-        // The other way about: whoever's turn comes late tells it what is true by then, and not what they pressed.
-        var (accounts, told) = (factory.Services.GetRequiredService<AccountStore>(), new List<bool>());
-        foreach (var active in new[] { false, true }) Assert.True(await accounts.SetActive(home.Owner, by, active));
-        for (var turn = 0; turn < 2; turn++)
-            await accounts.TellKeycloak(home.Owner, deactivated => { told.Add(deactivated); return Task.CompletedTask; });
-        Assert.Equal([false, false], told);
-
-        // What changes while Keycloak is being told has still to be told.
-        await accounts.TellKeycloak(home.Owner, _ => accounts.SetActive(home.Owner, by, false));
-        Assert.True((await accounts.Person(home.Owner))!.KeycloakPending);
+        // If reactivating has its turn first, there is nothing left to shut.
+        var accounts = factory.Services.GetRequiredService<AccountStore>();
+        Assert.True(await accounts.Deactivate(home.Owner, by));
+        await accounts.Reactivate(home.Owner, () => Task.CompletedTask);
+        await accounts.ShutAccount(home.Owner, () => throw new InvalidOperationException("Shut someone active."));
     }
 
     [Fact]
@@ -230,12 +301,8 @@ public class AdminTests(KitchenFactory factory) : IClassFixture<KitchenFactory>,
     public async Task Two_admins_cannot_deactivate_each_other()
     {
         var ((first, admin), (second, _)) = (await factory.NewAdmin(), await factory.NewAdmin());
-        foreach (var button in new[] { "deactivate", "reactivate" })
-        {
-            await factory.Run("update people set deactivated_at = null where id = $1", first);
-            var asked = await factory.AskDuring($"update people set deactivated_at = now() where id = '{first}'", () => Press(admin, second, button));
-            Assert.Equal(HttpStatusCode.Unauthorized, asked.StatusCode);
-        }
+        var asked = await factory.AskDuring($"update people set deactivated_at = now() where id = '{first}'", () => Press(admin, second, "deactivate"));
+        Assert.Equal(HttpStatusCode.Unauthorized, asked.StatusCode);
         Assert.True((await factory.Read<bool>("select deactivated_at is null from people where id = $1", second)).Single());
         Assert.Empty(factory.KeycloakAdmin.AskedAbout(second));
     }

@@ -176,10 +176,10 @@ public sealed class AccountStore(NpgsqlDataSource db, InvitationStore invitation
         (await Read(db.CreateCommand("select from people where id = $1"), _ => true, person)).Count > 0;
 
     /// <summary>
-    /// Deactivating ends someone's sessions, links and keys for good, and reactivating brings none of them back. Either
-    /// way Keycloak has still to be told. Returns false when there is no such person, or whoever asks is deactivated.
+    /// Ends someone's sessions, links and keys for good: reactivating brings none of them back. Keycloak has still to be
+    /// told. Returns false when there is no such person, or whoever asks is deactivated.
     /// </summary>
-    public async Task<bool> SetActive(Guid person, Guid by, bool active)
+    public async Task<bool> Deactivate(Guid person, Guid by)
     {
         await using var connection = await db.OpenConnectionAsync();
         await using var transaction = await connection.BeginTransactionAsync();
@@ -187,37 +187,55 @@ public sealed class AccountStore(NpgsqlDataSource db, InvitationStore invitation
         var both = await Read(new("select id, deactivated_at is null from people where id in ($1, $2) order by id for no key update", connection),
             row => (Id: row.GetGuid(0), Active: row.GetBoolean(1)), person, by);
         if (!both.Contains((by, true)) || both.All(row => row.Id != person)) return false;
-        if (active)
-            await Execute(new("update people set deactivated_at = null, keycloak_pending = true where id = $1", connection), person);
-        else
-        {
-            await Execute(new("""
-                update people set deactivated_at = coalesce(deactivated_at, $2), sessions_from = $2, keycloak_pending = true where id = $1
-                """, connection), person, Now);
-            // Links go before keys, as when a group is deleted.
-            await invitations.CancelAll(connection, person, null);
-            await keys.DeleteAll(connection, person, null);
-        }
+        await Execute(new("""
+            update people set deactivated_at = coalesce(deactivated_at, $2), sessions_from = $2, keycloak_pending = true where id = $1
+            """, connection), person, Now);
+        // Links go before keys, as when a group is deleted.
+        await invitations.CancelAll(connection, person, null);
+        await keys.DeleteAll(connection, person, null);
         await transaction.CommitAsync();
         return true;
     }
 
+    /// <summary>Has Keycloak shut the account of someone deactivated, unless they have been reactivated since.</summary>
+    public Task ShutAccount(Guid person, Func<Task> shut) => TakeTurn(person, async connection =>
+    {
+        if ((await Read(new("select from people where id = $1 and deactivated_at is not null", connection), _ => true, person)).Count == 0) return;
+        await shut();
+        await Execute(new("update people set keycloak_pending = false where id = $1", connection), person);
+    });
+
     /// <summary>
-    /// Says whether someone is deactivated to <paramref name="tell"/>, which passes it on to Keycloak, and then notes that
-    /// it did. Calls about one person take turns, and each says what is saved by then, so the last one is right whatever
-    /// order they came in.
+    /// Has Keycloak open the account of someone deactivated, and only then lets them in. Someone active stays as they are,
+    /// and so does someone who is deactivated again before this is done.
     /// </summary>
-    public async Task TellKeycloak(Guid person, Func<bool, Task> tell)
+    public async Task Reactivate(Guid person, Func<Task> open)
+    {
+        // Every deactivation moves sessions_from. This one is read before waiting, because that is when the button was pressed.
+        const string same = "id = $1 and deactivated_at is not null and sessions_from is not distinct from $2::timestamptz";
+        var found = await Read(db.CreateCommand("select sessions_from from people where id = $1 and deactivated_at is not null"),
+            row => row.IsDBNull(0) ? (DateTime?)null : row.GetDateTime(0), person);
+        if (found.Count == 0) return;
+        await TakeTurn(person, async connection =>
+        {
+            if ((await Read(new($"select from people where {same}", connection), _ => true, person, found[0])).Count == 0) return;
+            await open();
+            // A sign-in that began before Keycloak ended its sessions must not count from now on.
+            await Execute(new($"update people set deactivated_at = null, keycloak_pending = false, sessions_from = $3 where {same}", connection),
+                person, found[0], Now);
+        });
+    }
+
+    /// <summary>
+    /// Calls to Keycloak about one person take turns, and each looks again at what is saved by then. It isn't the person's
+    /// row that is locked, because deactivating them must never wait for Keycloak.
+    /// </summary>
+    private async Task TakeTurn(Guid person, Func<NpgsqlConnection, Task> call)
     {
         await using var connection = await db.OpenConnectionAsync();
         await using var transaction = await connection.BeginTransactionAsync();
-        // Not the person's row, which would make their requests wait for Keycloak.
         await Execute(new("select pg_advisory_xact_lock(hashtextextended($1, 0))", connection), person.ToString());
-        var deactivated = (await Read(new("select deactivated_at is not null from people where id = $1", connection),
-            row => row.GetBoolean(0), person)).Single();
-        await tell(deactivated);
-        await Execute(new("update people set keycloak_pending = false where id = $1 and (deactivated_at is not null) = $2", connection),
-            person, deactivated);
+        await call(connection);
         await transaction.CommitAsync();
     }
 

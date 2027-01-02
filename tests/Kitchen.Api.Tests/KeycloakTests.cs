@@ -202,12 +202,16 @@ public sealed class KeycloakNetwork : HttpMessageHandler
     public Func<HttpRequestMessage, HttpResponseMessage>? Answer { get; set; }
     public HttpStatusCode TokenStatus { get; set; } = HttpStatusCode.OK;
 
+    /// <summary>Goes before each answer but a token's.</summary>
+    public Func<HttpRequestMessage, Task> Before { get; set; } = _ => Task.CompletedTask;
+
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancel)
     {
         var body = request.Content is null ? "" : await request.Content.ReadAsStringAsync(cancel);
         Sent.Enqueue(($"{request.Method} {request.RequestUri}", body, request.Headers.Authorization?.ToString()));
         if (request.RequestUri!.AbsolutePath.EndsWith("/token", StringComparison.Ordinal))
             return new(TokenStatus) { Content = JsonContent.Create(new { access_token = $"token-{++tokens}", expires_in = 300, token_type = "Bearer" }) };
+        await Before(request);
         return Answer?.Invoke(request) ?? new(HttpStatusCode.NoContent);
     }
 }

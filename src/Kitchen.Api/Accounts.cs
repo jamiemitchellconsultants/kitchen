@@ -39,8 +39,8 @@ public record GroupName(Guid Id, string Name);
 public record PersonName(Guid Id, string Name);
 
 /// <summary>
-/// Someone as an admin sees them, with how many groups they are in. While <paramref name="KeycloakPending"/> is true,
-/// Keycloak hasn't confirmed the last deactivation or reactivation, and the same button tries again.
+/// Someone as an admin sees them, with how many groups they are in. <paramref name="KeycloakPending"/> means that they
+/// are deactivated here, but Keycloak hasn't shut their account yet. Deactivating them again tries again.
 /// </summary>
 public record KnownPerson(Guid Id, string Name, string Email, int Groups, DateTime LastSeenAt, bool Deactivated, bool KeycloakPending);
 
