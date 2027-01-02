@@ -40,18 +40,7 @@ builder.Services.AddSingleton<AccountStore>();
 
 builder.Services.AddSingleton<PageFetcher>();
 
-builder.Services.AddAuthentication("kitchen").AddCookie("kitchen", options =>
-{
-    // The page decides what to show someone who isn't signed in, so say so instead of sending them elsewhere.
-    options.Events.OnRedirectToLogin = context => Answer(context.Response, 401);
-    options.Events.OnRedirectToAccessDenied = context => Answer(context.Response, 403);
-
-    static Task Answer(HttpResponse response, int status)
-    {
-        response.StatusCode = status;
-        return Task.CompletedTask;
-    }
-});
+builder.AddSignIn();
 // A path that says nothing about who can use it needs sign-in.
 builder.Services.AddAuthorizationBuilder()
     .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
@@ -66,6 +55,7 @@ builder.Services.AddRateLimiter(options =>
 });
 
 var app = builder.Build();
+app.UseSecurityHeaders();
 app.UseExceptionHandler(new ExceptionHandlerOptions
 {
     StatusCodeSelector = exception => exception is BadHttpRequestException bad ? bad.StatusCode : 500,
@@ -73,12 +63,18 @@ app.UseExceptionHandler(new ExceptionHandlerOptions
 app.UseStatusCodePages();
 await Schema.Apply(app.Services.GetRequiredService<NpgsqlDataSource>());
 
-// The planner, when the Docker image has built it into wwwroot.
+// The planner, when the Docker image has built it into wwwroot. An invitation opens it too.
+app.Use((http, next) =>
+{
+    if (http.Request.Path == "/invite") http.Request.Path = "/";
+    return next(http);
+});
 app.UseDefaultFiles();
 app.UseStaticFiles();
 
 app.UseAuthentication();
 app.UseDeactivation();
+app.UseSameOrigin();
 app.UseAuthorization();
 app.UseRateLimiter();
 
@@ -88,6 +84,8 @@ app.MapGet("/health", async (Store store) =>
     await store.Ping();
     return Results.Ok(new { status = "ok" });
 }).AllowAnonymous();
+
+app.MapSignIn();
 
 var group = app.MapGroupApi();
 group.MapPlans();

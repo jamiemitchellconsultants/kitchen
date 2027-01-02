@@ -1,11 +1,23 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Http.Json;
 using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
+using Microsoft.IdentityModel.Tokens;
 using Npgsql;
 
 namespace Kitchen.Api.Tests;
@@ -18,7 +30,16 @@ public class KitchenFactory : WebApplicationFactory<Program>
 {
     private static readonly WebApplicationFactoryClientOptions Plain = new() { AllowAutoRedirect = false, HandleCookies = false };
 
-    public Dictionary<string, string> Settings { get; } = [];
+    public Dictionary<string, string> Settings { get; } = new()
+    {
+        ["SignIn:Authority"] = KeycloakStandIn.Realm,
+        ["SignIn:ClientSecret"] = "made-up-client-secret",
+    };
+
+    public KeycloakStandIn Keycloak { get; } = new();
+
+    /// <summary>Everything the API has logged, at the levels its own settings allow.</summary>
+    public ConcurrentQueue<string> Logged { get; } = [];
 
     public IEnumerable<RouteEndpoint> Endpoints =>
         Services.GetRequiredService<EndpointDataSource>().Endpoints.Cast<RouteEndpoint>();
@@ -26,6 +47,12 @@ public class KitchenFactory : WebApplicationFactory<Program>
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         foreach (var (name, value) in Settings) builder.UseSetting(name, value);
+        builder.ConfigureLogging(logging => logging.AddProvider(new Listener(Logged)));
+        builder.ConfigureTestServices(services => services.Configure<OpenIdConnectOptions>(SignIn.Keycloak, options =>
+        {
+            options.Configuration = Keycloak.Metadata;
+            options.BackchannelHttpHandler = Keycloak;
+        }));
     }
 
     public async Task<Household> NewHousehold()
@@ -46,9 +73,25 @@ public class KitchenFactory : WebApplicationFactory<Program>
 
     public HttpClient Nobody() => CreateClient(Plain);
 
+    /// <summary>A browser that keeps its cookies, on a page of this site. Nobody is signed in yet.</summary>
+    public HttpClient Browser() => OnThisSite(CreateClient(new() { AllowAutoRedirect = false }));
+
+    /// <summary>Signs in through the stand-in for Keycloak. Gives what the API answers when the browser comes back.</summary>
+    public async Task<HttpResponseMessage> SignInAs(HttpClient browser, Guid person, string name = "Made-up person",
+        string email = "made-up@example.test", string[]? roles = null, string returnUrl = "/")
+    {
+        var stop = TestContext.Current.CancellationToken;
+        var sent = await browser.GetAsync($"/sign-in?returnUrl={Uri.EscapeDataString(returnUrl)}", stop);
+        Assert.Equal(HttpStatusCode.Redirect, sent.StatusCode);
+        return await browser.GetAsync(Keycloak.Accept(sent.Headers.Location!, new()
+        {
+            ["sub"] = person.ToString(), ["name"] = name, ["email"] = email, ["roles"] = roles ?? [],
+        }), stop);
+    }
+
     /// <summary>Someone signed in, who need not be in the database.</summary>
-    public HttpClient As(Guid person, bool admin = false) =>
-        SignedIn(person, admin ? [new(Claims.Admin, "true")] : []);
+    public HttpClient As(Guid person, bool admin = false, AuthenticationProperties? properties = null) =>
+        SignedIn(person, admin ? [new(Claims.Admin, "true")] : [], properties);
 
     /// <summary>A script with one of the person's access keys.</summary>
     public HttpClient WithKey(Guid person, Guid group, GroupRole role) =>
@@ -75,16 +118,94 @@ public class KitchenFactory : WebApplicationFactory<Program>
         await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
     }
 
-    // The real cookie, sealed the way the API seals it, so that the tests go through the real sign-in check.
-    private HttpClient SignedIn(Guid person, Claim[] more)
+    private static HttpClient OnThisSite(HttpClient client)
     {
-        const string scheme = "kitchen";
+        client.DefaultRequestHeaders.Add("Origin", client.BaseAddress!.GetLeftPart(UriPartial.Authority));
+        return client;
+    }
+
+    // The real cookie, sealed the way the API seals it, so that the tests go through the real sign-in check.
+    private HttpClient SignedIn(Guid person, Claim[] more, AuthenticationProperties? properties = null)
+    {
+        const string scheme = SignIn.Session;
         var cookie = Services.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(scheme);
         var identity = new ClaimsIdentity(
             [new(Claims.Sub, person.ToString()), new(Claims.Name, "Made-up person"), new(Claims.Email, $"{person:n}@example.test"), .. more], scheme);
-        var client = Nobody();
+        var client = OnThisSite(Nobody());
         client.DefaultRequestHeaders.Add("Cookie",
-            $"{cookie.Cookie.Name}={cookie.TicketDataFormat.Protect(new AuthenticationTicket(new ClaimsPrincipal(identity), scheme))}");
+            $"{cookie.Cookie.Name}={cookie.TicketDataFormat.Protect(new AuthenticationTicket(new ClaimsPrincipal(identity), properties, scheme))}");
         return client;
+    }
+
+    private sealed class Listener(ConcurrentQueue<string> logged) : ILoggerProvider, ILogger
+    {
+        public ILogger CreateLogger(string category) => this;
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel level) => true;
+        public void Log<TState>(LogLevel level, EventId id, TState state, Exception? exception, Func<TState, Exception?, string> text) =>
+            logged.Enqueue($"{text(state, exception)} {exception}");
+        public void Dispose() { }
+    }
+}
+
+/// <summary>Answers as Keycloak does when a code is exchanged for a token.</summary>
+public sealed class KeycloakStandIn : HttpMessageHandler
+{
+    public const string Realm = "https://keycloak.example.test/realms/kitchen";
+
+    private readonly RsaSecurityKey key = new(RSA.Create(2048)) { KeyId = "made-up" };
+    private readonly ConcurrentDictionary<string, (Dictionary<string, object> Person, string Challenge)> waiting = [];
+
+    public KeycloakStandIn()
+    {
+        Metadata = new()
+        {
+            Issuer = Realm,
+            AuthorizationEndpoint = $"{Realm}/protocol/openid-connect/auth",
+            TokenEndpoint = $"{Realm}/protocol/openid-connect/token",
+            // Keycloak offers this, and the API must still use the plain sign-in address.
+            PushedAuthorizationRequestEndpoint = $"{Realm}/protocol/openid-connect/ext/par/request",
+        };
+        Metadata.SigningKeys.Add(key);
+    }
+
+    public OpenIdConnectConfiguration Metadata { get; }
+
+    /// <summary>Every code and token given out, none of which should be seen again.</summary>
+    public ConcurrentQueue<string> Secrets { get; } = [];
+
+    /// <summary>The ID token given out last.</summary>
+    public string? IdToken { get; private set; }
+
+    /// <summary>Someone signs in at the address the API sent them to. Gives where Keycloak sends them next.</summary>
+    public string Accept(Uri asked, Dictionary<string, object> person)
+    {
+        var query = QueryHelpers.ParseQuery(asked.Query);
+        var code = Guid.NewGuid().ToString("n");
+        Secrets.Enqueue(code);
+        waiting[code] = (new(person) { ["nonce"] = query["nonce"].ToString() }, query["code_challenge"].ToString());
+        return QueryHelpers.AddQueryString(query["redirect_uri"].ToString(),
+            new Dictionary<string, string?> { ["code"] = code, ["state"] = query["state"] });
+    }
+
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancel)
+    {
+        Assert.Equal(Metadata.TokenEndpoint, request.RequestUri!.ToString());
+        var form = QueryHelpers.ParseQuery(await request.Content!.ReadAsStringAsync(cancel));
+        var verifier = Base64UrlEncoder.Encode(SHA256.HashData(Encoding.ASCII.GetBytes(form["code_verifier"].ToString())));
+        if (!waiting.TryRemove(form["code"].ToString(), out var grant) || grant.Challenge != verifier)
+            return new(HttpStatusCode.BadRequest) { Content = JsonContent.Create(new { error = "invalid_grant" }) };
+
+        IdToken = new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
+        {
+            Issuer = Realm, Audience = form["client_id"], Claims = grant.Person,
+            SigningCredentials = new(key, SecurityAlgorithms.RsaSha256),
+        });
+        var (access, refresh) = ($"access-{Guid.NewGuid():n}", $"refresh-{Guid.NewGuid():n}");
+        foreach (var secret in new[] { IdToken, access, refresh }) Secrets.Enqueue(secret);
+        return new(HttpStatusCode.OK)
+        {
+            Content = JsonContent.Create(new { id_token = IdToken, access_token = access, refresh_token = refresh, token_type = "Bearer", expires_in = 300 }),
+        };
     }
 }

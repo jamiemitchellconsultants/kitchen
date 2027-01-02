@@ -1,0 +1,238 @@
+using System.Security.Claims;
+using System.Xml.Linq;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.OpenIdConnect;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.DataProtection.KeyManagement;
+using Microsoft.AspNetCore.DataProtection.Repositories;
+using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
+using Npgsql;
+
+namespace Kitchen.Api;
+
+/// <summary>Whoever is signed in, and the groups they belong to.</summary>
+public record Me(Guid Id, string Name, string Email, bool Admin, IReadOnlyList<Membership> Groups);
+
+/// <summary>Where the page goes next, to sign out of Keycloak too.</summary>
+public record SignedOut(string Url);
+
+/// <summary>Signs people in with Keycloak, and keeps them signed in with a cookie that the page can't read.</summary>
+public static class SignIn
+{
+    /// <summary>The names of the two ways to sign in. The first is also the cookie's name.</summary>
+    public const string Session = "kitchen";
+    public const string Keycloak = "keycloak";
+
+    private const string IdToken = "id_token";
+    private const string AdminRole = "kitchen-admin";
+
+    public static void AddSignIn(this WebApplicationBuilder builder)
+    {
+        string Needed(string name) => builder.Configuration[$"SignIn:{name}"] is { Length: > 0 } value
+            ? value
+            : throw new InvalidOperationException($"Set SignIn__{name}.");
+        var (authority, client, secret) = (Needed("Authority"), Needed("ClientId"), Needed("ClientSecret"));
+        var metadata = builder.Configuration["SignIn:MetadataAddress"];
+
+        builder.Services.AddAuthentication(Session).AddCookie(Session, options =>
+        {
+            options.Cookie.Name = Session;
+            options.Cookie.HttpOnly = true;
+            options.Cookie.SameSite = SameSiteMode.Lax;
+            options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
+            options.ExpireTimeSpan = TimeSpan.FromDays(14);
+            options.SlidingExpiration = true;
+            // By default only a visit in the second week would count.
+            options.Events.OnCheckSlidingExpiration = context =>
+            {
+                context.ShouldRenew = context.ElapsedTime > TimeSpan.FromDays(1);
+                return Task.CompletedTask;
+            };
+            // The page decides what to show someone who isn't signed in, so say so instead of sending them elsewhere.
+            options.Events.OnRedirectToLogin = context => Answer(context.Response, 401);
+            options.Events.OnRedirectToAccessDenied = context => Answer(context.Response, 403);
+
+            static Task Answer(HttpResponse response, int status)
+            {
+                response.StatusCode = status;
+                return Task.CompletedTask;
+            }
+        }).AddOpenIdConnect(Keycloak, options =>
+        {
+            options.SignInScheme = Session;
+            options.Authority = authority;
+            if (!string.IsNullOrEmpty(metadata)) options.MetadataAddress = metadata;
+            // The settings decide: http is for a Keycloak on the same machine.
+            options.RequireHttpsMetadata = false;
+            options.ClientId = client;
+            options.ClientSecret = secret;
+            options.ResponseType = OpenIdConnectResponseType.Code;
+            options.ResponseMode = OpenIdConnectResponseMode.Query;
+            options.UsePkce = true;
+            options.Scope.Add("email");
+            options.MapInboundClaims = false;
+            // Asking for registration is known to work at the plain sign-in address.
+            options.PushedAuthorizationBehavior = PushedAuthorizationBehavior.Disable;
+            // Otherwise any site could sign someone out with a link.
+            options.RemoteSignOutPath = default;
+            // The defaults need https. These work on localhost too, because Keycloak comes back with a plain link.
+            foreach (var cookie in new[] { options.NonceCookie, options.CorrelationCookie })
+            {
+                cookie.SameSite = SameSiteMode.Lax;
+                cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
+            }
+            options.Events.OnTokenValidated = KeepIdToken;
+            options.Events.OnTicketReceived = Recognise;
+            options.Events.OnRemoteFailure = GoBack;
+        });
+
+        builder.Services.AddDataProtection().SetApplicationName("kitchen");
+        builder.Services.AddOptions<KeyManagementOptions>()
+            .Configure<NpgsqlDataSource>((options, db) => options.XmlRepository = new SessionKeys(db));
+    }
+
+    public static void MapSignIn(this WebApplication app)
+    {
+        app.MapGet("/sign-in", Results<ChallengeHttpResult, ProblemHttpResult> (string? returnUrl, bool? create) =>
+        {
+            returnUrl ??= "/";
+            if (!RedirectHttpResult.IsLocalUrl(returnUrl))
+                return TypedResults.Problem("The address to come back to must be on this site.", statusCode: 400);
+            var asked = new OpenIdConnectChallengeProperties { RedirectUri = returnUrl };
+            if (create == true) asked.Prompt = "create";
+            return TypedResults.Challenge(asked, [Keycloak]);
+        }).AllowAnonymous().WithTags("Signing in");
+
+        app.MapPost("/sign-out", async (HttpContext http, IConfiguration settings) =>
+        {
+            var query = new Dictionary<string, string?>
+            {
+                ["client_id"] = settings["SignIn:ClientId"],
+                ["post_logout_redirect_uri"] = $"{http.Request.Site()}/",
+            };
+            // Without it, Keycloak asks whether they meant it.
+            if (await http.GetTokenAsync(Session, IdToken) is { } token) query["id_token_hint"] = token;
+            await http.SignOutAsync(Session);
+            var realm = settings["SignIn:Authority"]!.TrimEnd('/');
+            return new SignedOut(QueryHelpers.AddQueryString($"{realm}/protocol/openid-connect/logout", query));
+        }).AllowAnonymous().WithTags("Signing in");
+
+        app.MapGet("/api/me", async (HttpContext http, AccountStore accounts) =>
+        {
+            var visitor = http.Visitor();
+            return new Me(visitor.Person, visitor.Name, visitor.Email, visitor.Admin, await accounts.GroupsOf(visitor.Person));
+        }).WithTags("Signing in");
+    }
+
+    /// <summary>
+    /// Refuses a change that someone's browser was made to send by another site. Only the session cookie is sent without
+    /// being asked for, so nothing else needs this. It goes after authentication.
+    /// </summary>
+    public static void UseSameOrigin(this WebApplication app) => app.Use(async (http, next) =>
+    {
+        // Nothing once UseDeactivation has signed them out, so they get 401 and not 403.
+        var signedInWith = http.Features.Get<IAuthenticateResultFeature>()?.AuthenticateResult?.Ticket?.AuthenticationScheme;
+        if (signedInWith != Session || IsSafe(http.Request.Method) || IsFromHere(http.Request)) await next(http);
+        else await Results.Problem("This change didn't come from Kitchen's own page.", statusCode: 403).ExecuteAsync(http);
+
+        static bool IsSafe(string method) => HttpMethods.IsGet(method) || HttpMethods.IsHead(method) || HttpMethods.IsOptions(method);
+
+        static bool IsFromHere(HttpRequest request) => request.Headers.TryGetValue("Origin", out var origin)
+            ? string.Equals(origin, request.Site(), StringComparison.OrdinalIgnoreCase)
+            : request.Headers["Sec-Fetch-Site"] == "same-origin";
+    });
+
+    /// <summary>Goes first, so that every answer carries these, the error pages included.</summary>
+    public static void UseSecurityHeaders(this WebApplication app) => app.Use((http, next) =>
+    {
+        var isApi = http.Request.Path.StartsWithSegments("/api");
+        // Left until the answer starts, because an error clears the headers set before it.
+        http.Response.OnStarting(() =>
+        {
+            var headers = http.Response.Headers;
+            headers.ContentSecurityPolicy =
+                "default-src 'self'; img-src 'self' https: data: blob:; style-src 'self' 'unsafe-inline'; connect-src 'self' data: blob:; " +
+                "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'";
+            headers.XContentTypeOptions = "nosniff";
+            headers["Referrer-Policy"] = "same-origin";
+            if (isApi && headers.CacheControl != Notes.Kept) headers.CacheControl = "no-store";
+            return Task.CompletedTask;
+        });
+        return next(http);
+    });
+
+    /// <summary>The address the browser used. Behind a proxy, ASPNETCORE_FORWARDEDHEADERS_ENABLED must be true.</summary>
+    private static string Site(this HttpRequest request) => $"{request.Scheme}://{request.Host}";
+
+    private static Task KeepIdToken(TokenValidatedContext context)
+    {
+        context.Properties!.StoreTokens([new() { Name = IdToken, Value = context.TokenEndpointResponse!.IdToken }]);
+        return Task.CompletedTask;
+    }
+
+    // Runs once everything Keycloak sent has been checked.
+    private static async Task Recognise(TicketReceivedContext context)
+    {
+        string Claim(string type) => context.Principal!.FindFirstValue(type) ?? "";
+        if (!Guid.TryParse(Claim(Claims.Sub), out var person))
+        {
+            Refuse("the account's id is not a UUID");
+            return;
+        }
+        var accounts = context.HttpContext.RequestServices.GetRequiredService<AccountStore>();
+        if (!await accounts.IsActive(person))
+        {
+            Refuse("the person is deactivated");
+            return;
+        }
+        var (name, email, admin) = (Claim(Claims.Name), Claim(Claims.Email), context.Principal!.HasClaim("roles", AdminRole));
+        await accounts.SignedIn(person, name, email, admin);
+
+        List<Claim> claims = [new(Claims.Sub, person.ToString()), new(Claims.Name, name), new(Claims.Email, email)];
+        if (admin) claims.Add(new(Claims.Admin, "true"));
+        context.Principal = new(new ClaimsIdentity(claims, Session));
+        context.Properties!.IsPersistent = true;
+
+        void Refuse(string why)
+        {
+            Log(context.HttpContext).LogWarning("A sign-in was refused: {Why}.", why);
+            context.Response.Redirect(context.ReturnUri ?? "/");
+            context.HandleResponse();
+        }
+    }
+
+    // The page they came from still offers to sign in. Leaving the page open too long is the usual reason.
+    private static Task GoBack(RemoteFailureContext context)
+    {
+        Log(context.HttpContext).LogWarning("A sign-in failed: {Why}", context.Failure?.Message);
+        context.Response.Redirect(context.Properties?.RedirectUri ?? "/");
+        context.HandleResponse();
+        return Task.CompletedTask;
+    }
+
+    private static ILogger Log(HttpContext http) =>
+        http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(SignIn).FullName!);
+
+    /// <summary>Keeps the keys that seal the cookies in the database, so that an update signs nobody out.</summary>
+    private sealed class SessionKeys(NpgsqlDataSource db) : IXmlRepository
+    {
+        public IReadOnlyCollection<XElement> GetAllElements()
+        {
+            using var command = db.CreateCommand("select xml from session_keys");
+            using var reader = command.ExecuteReader();
+            var keys = new List<XElement>();
+            while (reader.Read()) keys.Add(XElement.Parse(reader.GetString(0)));
+            return keys;
+        }
+
+        public void StoreElement(XElement element, string friendlyName)
+        {
+            using var command = db.CreateCommand("insert into session_keys (name, xml) values ($1, $2)");
+            command.Parameters.Add(new() { Value = friendlyName });
+            command.Parameters.Add(new() { Value = element.ToString(SaveOptions.DisableFormatting) });
+            command.ExecuteNonQuery();
+        }
+    }
+}

@@ -45,23 +45,19 @@ public class SchemaTests : IAsyncLifetime
         """;
 
     private static readonly CancellationToken Stop = TestContext.Current.CancellationToken;
-    private readonly string name = $"schema_{Guid.NewGuid():n}";
-    private NpgsqlDataSource admin = null!;
+    private EmptyDatabase empty = null!;
     private NpgsqlDataSource db = null!;
 
     public async ValueTask InitializeAsync()
     {
-        var server = Environment.GetEnvironmentVariable("ConnectionStrings__Kitchen")!;
-        admin = NpgsqlDataSource.Create(server);
-        await admin.CreateCommand($"create database {name}").ExecuteNonQueryAsync(Stop);
-        db = NpgsqlDataSource.Create(new NpgsqlConnectionStringBuilder(server) { Database = name });
+        empty = await EmptyDatabase.Create();
+        db = NpgsqlDataSource.Create(empty.Connection);
     }
 
     public async ValueTask DisposeAsync()
     {
         await db.DisposeAsync();
-        await admin.CreateCommand($"drop database {name} with (force)").ExecuteNonQueryAsync();
-        await admin.DisposeAsync();
+        await empty.DisposeAsync();
     }
 
     private async Task Run(string sql) => await db.CreateCommand(sql).ExecuteNonQueryAsync(Stop);

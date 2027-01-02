@@ -9,6 +9,9 @@ public static partial class Notes
     private const int MaxSize = 20 * 1024 * 1024;
     private const long MaxGroupSize = 200 * 1024 * 1024;
 
+    /// <summary>The browser can keep a note, but asks whether it has changed, and is still allowed, each time.</summary>
+    public const string Kept = "private, no-cache";
+
     // Only types a browser can't run, because a page stored here could act as whoever opens it.
     private static readonly Dictionary<string, string> Types = new()
     {
@@ -29,8 +32,7 @@ public static partial class Notes
         notes.MapGet("/{name}", async (Guid group, string name, Store store, HttpResponse response) =>
         {
             if (!GoodName().IsMatch(name) || await store.Note(group, name) is not { } note) return Results.NotFound();
-            response.Headers.XContentTypeOptions = "nosniff";
-            response.Headers.CacheControl = "no-cache";
+            response.Headers.CacheControl = Kept;
             return Results.Bytes(note.Content, Types[name[(name.LastIndexOf('.') + 1)..]],
                 entityTag: new EntityTagHeaderValue($"\"{note.UpdatedAt.Ticks:x}\""));
         }).Needs(GroupRole.View);

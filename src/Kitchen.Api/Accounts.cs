@@ -22,3 +22,6 @@ public static class GroupRoles
         _ => throw new FormatException($"\"{text}\" is not a role."),
     };
 }
+
+/// <summary>A group that someone is in, and what they can do there.</summary>
+public record Membership(Guid Id, string Name, GroupRole Role);
