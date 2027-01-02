@@ -1,0 +1,71 @@
+import Foundation
+
+/// Where the scan on the phone was sent, and which version of the room that made.
+public struct Sent: Codable, Sendable, Equatable {
+    public let group: UUID
+    public let room: UUID
+    /// The room's `updatedAt`, as Kitchen gave it.
+    public let seen: String
+
+    public init(group: UUID, room: UUID, seen: String) {
+        self.group = group
+        self.room = room
+        self.seen = seen
+    }
+}
+
+/// What to do when someone presses Send.
+public enum SendStep: Equatable, Sendable {
+    case signIn
+    case noGroup
+    /// They can look at their groups' rooms, but not change any.
+    case viewOnly
+    case choose([Membership])
+    case add(to: Membership)
+    case ask(Ask)
+    /// The room that was sent before can't be updated. There is at least one group to add a new one to.
+    case onlyNew(to: [Membership], why: String)
+}
+
+/// Whether to update the room that was sent before, or to save a new one.
+public struct Ask: Equatable, Sendable {
+    public let group: Membership
+    /// The room's name in Kitchen.
+    public let roomName: String
+    /// When it was changed in Kitchen, if that was after the phone last saw it. To update it anyway, send this as `seen`.
+    public let changedAt: String?
+
+    public init(group: Membership, roomName: String, changedAt: String?) {
+        self.group = group
+        self.roomName = roomName
+        self.changedAt = changedAt
+    }
+}
+
+/// Decides what comes next from who is signed in, where this scan was sent, and what Kitchen says about that room now.
+///
+/// If the scan was sent before, look the room up first, and stop if Kitchen can't be reached. Without an answer about the
+/// room this asks all the same: that can't replace a change unseen, because Kitchen compares `seen` again.
+public func nextStep(me: Me?, sent: Sent?, found: Result<StoredRoom, KitchenError>?) -> SendStep {
+    guard let me else { return .signIn }
+    if me.groups.isEmpty { return .noGroup }
+    let editable = me.groups.filter { $0.role != .view }
+    if editable.isEmpty { return .viewOnly }
+    guard let sent else { return editable.count == 1 ? .add(to: editable[0]) : .choose(editable) }
+
+    guard let group = me.groups.first(where: { $0.id == sent.group }) else {
+        return .onlyNew(to: editable, why: "You're no longer in the group that you sent it to.")
+    }
+    if group.role == .view {
+        return .onlyNew(to: editable, why: "You can look at the rooms in \(group.name) now, but not change them.")
+    }
+    switch found {
+    case .success(let stored):
+        return .ask(Ask(group: group, roomName: stored.room.name, changedAt: stored.updatedAt == sent.seen ? nil : stored.updatedAt))
+    case .failure(.signedOut): return .signIn
+    case .failure(.gone): return .onlyNew(to: editable, why: "It was deleted in Kitchen.")
+    case .failure(.notAllowed(let why)): return .onlyNew(to: editable, why: why)
+    case .failure(.changed(let at)): return .ask(Ask(group: group, roomName: "This room", changedAt: at))
+    case .failure(.offline), .failure(.refused), nil: return .ask(Ask(group: group, roomName: "This room", changedAt: nil))
+    }
+}
