@@ -49,8 +49,9 @@ public static class Access
     public const string ReadingLinks = "reading-links";
 
     /// <summary>
-    /// Everything a group owns goes in here. Each path must say what it <see cref="Needs{TBuilder}"/>. Who is asking
-    /// is settled before their request is read, so nothing they send can change the answer.
+    /// Everything a group owns goes in here. Each path must say what it <see cref="Needs{TBuilder}"/>. Whether they may use it
+    /// is settled before what they send is read, so nothing in that can change the answer. Only the limit on how often
+    /// (<see cref="ReadingLinks"/>) comes first, and it counts by who is signed in, whatever group they ask for.
     /// </summary>
     public static RouteGroupBuilder MapGroupApi(this WebApplication app)
     {

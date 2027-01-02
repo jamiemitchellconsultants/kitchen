@@ -98,6 +98,9 @@ public static class SignIn
             options.Events.OnRemoteFailure = GoBack;
         });
 
+        // It logs what the address says went wrong. GoBack logs a reason of its own.
+        builder.Logging.AddFilter(typeof(OpenIdConnectHandler).FullName, LogLevel.None);
+
         builder.Services.AddDataProtection().SetApplicationName("kitchen");
         builder.Services.AddOptions<KeyManagementOptions>()
             .Configure<NpgsqlDataSource>((options, db) => options.XmlRepository = new SessionKeys(db));
@@ -151,8 +154,8 @@ public static class SignIn
     }
 
     /// <summary>
-    /// Refuses a change that someone's browser was made to send by another site. A browser
-    /// never sends an agent's token by itself, so agents can do without this. It goes after authentication.
+    /// Refuses a change that someone's browser was made to send by another site. A browser never sends an agent's token by
+    /// itself, so agents can do without this. It goes after authentication.
     /// </summary>
     public static void UseSameOrigin(this WebApplication app) => app.Use(async (http, next) =>
     {
@@ -250,10 +253,22 @@ public static class SignIn
         }
     }
 
-    // Leaving Keycloak's page open too long is the usual reason.
     private static Task GoBack(RemoteFailureContext context)
     {
-        Log(context.HttpContext).LogWarning("A sign-in failed: {Why}", context.Failure?.Message);
+        // Always words from here, because anyone can write what is in the address.
+        var why = context switch
+        {
+            _ when context.Request.Query.ContainsKey("error") => "Keycloak sent them back without signing them in",
+            { Failure: OpenIdConnectProtocolException e } => e.Data["error"] switch
+            {
+                "invalid_grant" => "Keycloak didn't accept the code, which was used before or is too old",
+                "invalid_client" or "unauthorized_client" => "Keycloak didn't accept Kitchen's client secret",
+                _ => "what Keycloak answered can't be used",
+            },
+            { Failure: HttpRequestException or OperationCanceledException } => "Keycloak didn't answer",
+            _ => "Keycloak's page was open too long, or the sign-in didn't start in this browser",
+        };
+        Log(context.HttpContext).LogWarning("A sign-in failed: {Why}.", why);
         context.Response.Redirect(Failed(context.Properties?.RedirectUri));
         context.HandleResponse();
         return Task.CompletedTask;

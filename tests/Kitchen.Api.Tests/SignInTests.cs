@@ -248,15 +248,20 @@ public class SignInTests(KitchenFactory factory) : IClassFixture<KitchenFactory>
     [Theory]
     [InlineData("access_denied")]
     [InlineData("temporarily_unavailable")]
+    [InlineData("made-up-words")]
     public async Task A_sign_in_that_Keycloak_refuses_comes_back_and_says_so(string error)
     {
-        var browser = factory.Browser();
+        await using var api = new KitchenFactory();
+        var browser = api.Browser();
         var asked = await AskedOfKeycloak(browser, "/sign-in?returnUrl=/invite%3Ffrom%3Dpost");
         var back = await browser.GetAsync(
             $"/signin-oidc?error={error}&error_description=Not+for+the+page&state={Uri.EscapeDataString(asked["state"].ToString())}", Stop);
         Assert.Equal(HttpStatusCode.Redirect, back.StatusCode);
         Assert.Equal("/invite?from=post&signIn=failed", back.Headers.Location!.ToString());
         Assert.Null(SessionSet(back));
+        // Anyone can write what is in the address, so none of it goes in the log.
+        Assert.Contains(api.Logged, line => line.Contains("A sign-in failed: Keycloak sent them back without signing them in"));
+        Assert.All(api.Logged, line => Assert.DoesNotContain(new[] { error, "Not for the page" }, line.Contains));
     }
 
     [Fact]
@@ -281,6 +286,7 @@ public class SignInTests(KitchenFactory factory) : IClassFixture<KitchenFactory>
         var back = await api.SignInAs(api.Browser(), Guid.NewGuid(), returnUrl: "/invite");
         Assert.Equal("/invite?signIn=failed", back.Headers.Location!.ToString());
         Assert.Null(SessionSet(back));
+        Assert.Contains(api.Logged, line => line.Contains("A sign-in failed: Keycloak didn't answer."));
     }
 
     [Fact]
@@ -563,7 +569,7 @@ public class SignInTests(KitchenFactory factory) : IClassFixture<KitchenFactory>
         var state = QueryHelpers.ParseQuery(sent.Headers.Location!.Query)["state"].ToString();
         var refused = await browser.GetAsync($"/signin-oidc?code={QueryHelpers.ParseQuery(used)["code"]}&state={Uri.EscapeDataString(state)}", Stop);
         Assert.Equal("/?signIn=failed", refused.Headers.Location!.ToString());
-        Assert.Contains(api.Logged, line => line.Contains("invalid_grant"));
+        Assert.Contains(api.Logged, line => line.Contains("A sign-in failed: Keycloak didn't accept the code"));
         await browser.PostAsync("/sign-out", null, Stop);
 
         var secrets = api.Keycloak.Secrets.Append("made-up-client-secret").Append(state).Append(SessionSet(back)!.Split('=', 2)[1].Split(';')[0]).ToList();
