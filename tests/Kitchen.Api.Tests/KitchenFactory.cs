@@ -305,6 +305,10 @@ public sealed class KeycloakAdminStandIn : IKeycloak
 
     public List<KeycloakAccount> Everyone { get; } = [];
     public HashSet<Guid> Admins { get; } = [];
+
+    /// <summary>Those whose accounts have been deleted.</summary>
+    public HashSet<Guid> Gone { get; } = [];
+
     public ConcurrentDictionary<Guid, string> Passwords { get; } = [];
 
     public IEnumerable<string> AskedAbout(Guid person) => Asked.Where(asked => asked.Person == person).Select(asked => asked.What);
@@ -333,6 +337,12 @@ public sealed class KeycloakAdminStandIn : IKeycloak
     {
         await Ask("is admin", person);
         return Admins.Contains(person);
+    }
+
+    public async Task<bool> Exists(Guid person)
+    {
+        await Ask("exists", person);
+        return !Gone.Contains(person);
     }
 
     private Task Ask(string what, Guid person)

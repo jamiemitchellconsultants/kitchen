@@ -340,6 +340,81 @@ public class InvitationTests(KitchenFactory factory) : IClassFixture<KitchenFact
         await Refused(HttpStatusCode.Conflict, Cancelled, Accept(factory.As(Guid.NewGuid()), token, "Smith family"));
     }
 
+    [Theory]
+    [InlineData("view")]
+    [InlineData(null)]
+    public async Task Someone_whose_account_is_gone_is_signed_out_and_the_link_still_works(string? role)
+    {
+        var maker = role is null ? (await factory.NewAdmin()).Client : (await factory.NewHousehold()).Client;
+        var (token, browser, gone) = (await Token(maker, role), factory.Browser(), Guid.NewGuid());
+        await factory.SignInAs(browser, gone);
+        factory.KeycloakAdmin.Gone.Add(gone);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Accept(browser, token, "Smith family")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await browser.GetAsync("/api/me", Stop)).StatusCode);
+        Assert.Equal("open", (string)(await Look(factory, token))["state"]!);
+        Assert.Empty(await factory.Read<Guid>("select id from people where id = $1", gone));
+
+        // They register again, which gives them another id.
+        await factory.SignInAs(browser, Guid.NewGuid());
+        await Accepted(browser, token, "Smith family");
+    }
+
+    [Fact]
+    public async Task Without_Keycloak_someone_new_cannot_accept_yet()
+    {
+        var (home, browser, person) = (await factory.NewHousehold(), factory.Browser(), Guid.NewGuid());
+        var token = await Token(home.Client, "view");
+        await factory.SignInAs(browser, person);
+        factory.KeycloakAdmin.GoAway();
+        try
+        {
+            await Refused(HttpStatusCode.BadGateway, "Your account couldn't be checked just now. Try again in a moment.", Accept(browser, token));
+        }
+        finally
+        {
+            factory.KeycloakAdmin.ComeBack();
+        }
+        Assert.Equal("open", (string)(await Look(factory, token))["state"]!);
+        Assert.Empty(await factory.Read<Guid>("select id from people where id = $1", person));
+        Assert.Equal(home.Group, await Accepted(browser, token));
+    }
+
+    [Fact]
+    public async Task Someone_already_known_can_accept_without_Keycloak()
+    {
+        var (home, other) = (await factory.NewHousehold(), await factory.NewHousehold());
+        var token = await Token(home.Client, "view");
+        factory.KeycloakAdmin.GoAway();
+        try
+        {
+            Assert.Equal(home.Group, await Accepted(factory.As(other.Owner), token));
+        }
+        finally
+        {
+            factory.KeycloakAdmin.ComeBack();
+        }
+        Assert.Empty(factory.KeycloakAdmin.AskedAbout(other.Owner));
+    }
+
+    [Fact]
+    public async Task Nothing_waits_while_Keycloak_is_asked()
+    {
+        var home = await factory.NewHousehold();
+        var (token, first, second) = (await Token(home.Client, "view"), Guid.NewGuid(), Guid.NewGuid());
+        factory.KeycloakAdmin.Before = async (_, person) =>
+        {
+            if (person == first) await Accepted(factory.As(second), token).WaitAsync(TimeSpan.FromSeconds(10), Stop);
+        };
+        try
+        {
+            await Refused(HttpStatusCode.Conflict, Used, Accept(factory.As(first), token));
+        }
+        finally
+        {
+            factory.KeycloakAdmin.ComeBack();
+        }
+    }
+
     [Fact]
     public async Task Someone_deactivated_cannot_accept()
     {

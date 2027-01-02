@@ -141,6 +141,23 @@ public class KeycloakTests
     }
 
     [Theory]
+    [InlineData(HttpStatusCode.OK, true)]
+    [InlineData(HttpStatusCode.NotFound, false)]
+    public async Task An_account_that_is_not_found_does_not_exist(HttpStatusCode status, bool exists)
+    {
+        network.Answer = _ => new(status);
+        Assert.Equal(exists, await Connect().Exists(person));
+        Assert.Equal($"GET {Users}/{person}", network.Sent.Last().Line);
+    }
+
+    [Fact]
+    public async Task A_realm_that_is_not_found_says_nothing_about_the_account()
+    {
+        network.TokenStatus = HttpStatusCode.NotFound;
+        await Assert.ThrowsAsync<HttpRequestException>(() => Connect().Exists(person));
+    }
+
+    [Theory]
     [InlineData(HttpStatusCode.Found)]
     [InlineData(HttpStatusCode.Forbidden)]
     [InlineData(HttpStatusCode.NotFound)]
@@ -155,6 +172,7 @@ public class KeycloakTests
             var failure = (await Assert.ThrowsAsync<HttpRequestException>(ask)).ToString();
             foreach (var secret in new[] { Secret, "token-1", "made-up-password" }) Assert.DoesNotContain(secret, failure);
         }
+        if (status != HttpStatusCode.NotFound) await Assert.ThrowsAsync<HttpRequestException>(() => keycloak.Exists(person));
         // Ending the sessions of an account that is still enabled would do nothing.
         Assert.DoesNotContain(network.Sent, asked => asked.Line.EndsWith("/logout", StringComparison.Ordinal));
     }
@@ -179,13 +197,14 @@ public class KeycloakTests
 
         public ConcurrentQueue<(string Line, string Body, string? Authorization)> Sent { get; } = [];
         public Func<HttpRequestMessage, HttpResponseMessage>? Answer { get; set; }
+        public HttpStatusCode TokenStatus { get; set; } = HttpStatusCode.OK;
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancel)
         {
             var body = request.Content is null ? "" : await request.Content.ReadAsStringAsync(cancel);
             Sent.Enqueue(($"{request.Method} {request.RequestUri}", body, request.Headers.Authorization?.ToString()));
             if (request.RequestUri!.AbsolutePath.EndsWith("/token", StringComparison.Ordinal))
-                return new(HttpStatusCode.OK) { Content = JsonContent.Create(new { access_token = $"token-{++tokens}", expires_in = 300, token_type = "Bearer" }) };
+                return new(TokenStatus) { Content = JsonContent.Create(new { access_token = $"token-{++tokens}", expires_in = 300, token_type = "Bearer" }) };
             return Answer?.Invoke(request) ?? new(HttpStatusCode.NoContent);
         }
     }

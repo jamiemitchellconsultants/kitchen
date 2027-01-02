@@ -18,6 +18,8 @@ public interface IKeycloak
     Task SetTemporaryPassword(Guid person, string password);
     Task<List<KeycloakAccount>> Accounts();
     Task<bool> IsAdmin(Guid person);
+    /// <summary>False once the account has been deleted.</summary>
+    Task<bool> Exists(Guid person);
     Task Delete(Guid person);
 }
 
@@ -90,6 +92,14 @@ public sealed class Keycloak : IKeycloak, IDisposable
     public async Task<bool> IsAdmin(Guid person) =>
         (await Read<List<RealmRole>>($"/{person}/role-mappings/realm")).Any(role => role.Name == SignIn.AdminRole);
 
+    public async Task<bool> Exists(Guid person)
+    {
+        using var response = await Ask(HttpMethod.Get, $"/{person}");
+        if (response.StatusCode == HttpStatusCode.NotFound) return false;
+        response.EnsureSuccessStatusCode();
+        return true;
+    }
+
     public Task Delete(Guid person) => Change(HttpMethod.Delete, $"/{person}");
 
     public void Dispose() => http.Dispose();
@@ -104,14 +114,17 @@ public sealed class Keycloak : IKeycloak, IDisposable
         return await ReadBody<T>(response);
     }
 
-    private async Task<HttpResponseMessage> Send(HttpMethod method, string path, object? body = null)
+    private async Task<HttpResponseMessage> Send(HttpMethod method, string path, object? body = null) =>
+        (await Ask(method, path, body)).EnsureSuccessStatusCode();
+
+    private async Task<HttpResponseMessage> Ask(HttpMethod method, string path, object? body = null)
     {
         using var request = new HttpRequestMessage(method, users + path) { Content = body is null ? null : JsonContent.Create(body) };
         request.Headers.Authorization = new("Bearer", await Token());
         var response = await http.SendAsync(request);
         // Keycloak may have been given new keys since, so the next request asks for another.
         if (response.StatusCode == HttpStatusCode.Unauthorized) kept = null;
-        return response.EnsureSuccessStatusCode();
+        return response;
     }
 
     private async Task<string> Token()

@@ -1,3 +1,5 @@
+using Microsoft.AspNetCore.Authentication;
+
 namespace Kitchen.Api;
 
 public record InviteRequest(GroupRole Role, string? Label = null);
@@ -45,8 +47,9 @@ public static class Invitations
         // A POST, so that the token stays out of the address.
         invitations.MapPost("/look", (LookRequest asked, InvitationStore store) => store.Look(Secrets.Hash(asked.Token)))
             .AllowAnonymous();
-        invitations.MapPost("/accept", async (AcceptRequest asked, HttpContext http, InvitationStore store) =>
+        invitations.MapPost("/accept", async (AcceptRequest asked, HttpContext http, InvitationStore store, AccountStore accounts, IKeycloak keycloak) =>
         {
+            if (await CheckAccount(http, accounts, keycloak) is { } refusal) return refusal;
             var groupName = Groups.OneLine(asked.GroupName ?? "") is { Length: > 0 } name ? name : null;
             return await store.Accept(Secrets.Hash(asked.Token), http.Visitor(), groupName) switch
             {
@@ -61,6 +64,28 @@ public static class Invitations
         }).Produces<Joined>();
 
         static IResult Dead(string why) => Results.Problem(why, statusCode: 409);
+    }
+
+    /// <summary>
+    /// The clean-up may have deleted the account of someone not known here, while they stayed signed in to Kitchen. If
+    /// they joined with it, they could never sign in again. This goes before the store locks anything.
+    /// </summary>
+    private static async Task<IResult?> CheckAccount(HttpContext http, AccountStore accounts, IKeycloak keycloak)
+    {
+        var person = http.Visitor().Person;
+        if (await accounts.IsKnown(person)) return null;
+        try
+        {
+            if (await keycloak.Exists(person)) return null;
+        }
+        catch (Exception e)
+        {
+            http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(Invitations).FullName!)
+                .LogWarning("Keycloak didn't say whether an account exists: {Why}", e.Message);
+            return Results.Problem("Your account couldn't be checked just now. Try again in a moment.", statusCode: 502);
+        }
+        await http.SignOutAsync(SignIn.Session);
+        return Results.Unauthorized();
     }
 
     private static async Task<IResult> Invite(Guid? group, GroupRole? role, string? label, HttpContext http, InvitationStore store)
