@@ -23,14 +23,14 @@ struct HomeView: View {
                 ContentUnavailableView {
                     Label("No scan yet", systemImage: "square.split.bottomrightquarter")
                 } description: {
-                    Text("Clear the floor edges and open the blinds. Walk slowly round the room, pointing the phone at each wall from floor to ceiling.")
+                    Text(!RoomCaptureSession.isSupported ? "Scanning needs an iPhone Pro. You can try the example room." : "Clear the floor edges and open the blinds. Walk slowly round the room, pointing the phone at each wall from floor to ceiling.")
                 } actions: {
                     if RoomCaptureSession.isSupported {
                         Button("Scan the kitchen") { scanning = true }.buttonStyle(.borderedProminent)
+                        example
                     } else {
-                        Text("Scanning needs an iPhone Pro. You can try the example room.")
+                        example.buttonStyle(.borderedProminent)
                     }
-                    Button("Try an example room") { store.draft = .example }
                 }
             }
         }
@@ -42,5 +42,8 @@ struct HomeView: View {
         } message: {
             Text("When the new scan finishes, it replaces the room on this phone, including your corrections. Rooms already sent to Kitchen stay there.")
         }
+    }
+    private var example: some View {
+        Button("Try an example room") { store.draft = .example }
     }
 }

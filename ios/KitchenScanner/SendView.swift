@@ -19,15 +19,20 @@ struct SendView: View {
             } else {
                 group
                 if let sentTo = store.draft?.sentTo, let address = sender.address {
-                    Label("Sent to \(sentTo).", systemImage: "checkmark.circle").foregroundStyle(.green)
-                    Link("Open in Kitchen", destination: address)
+                    status("Sent to \(sentTo).", "checkmark.circle.fill", .green)
+                    Link(destination: address) { Text("Open in Kitchen").frame(maxWidth: .infinity) }
+                        .buttonStyle(.borderedProminent)
+                        .listRowSeparator(.hidden)
                     button("Send again") { await sender.send() }
                 } else {
-                    button("Send") { await sender.send() }.disabled(isTyping)
+                    Button { Task { await sender.send() } } label: { Text("Send").frame(maxWidth: .infinity) }
+                        .buttonStyle(.borderedProminent)
+                        .listRowSeparator(.hidden)
+                        .disabled(isTyping || sender.isBusy)
                 }
             }
             if sender.isBusy { ProgressView().frame(maxWidth: .infinity).accessibilityLabel("Please wait") }
-            if let message = sender.message { Text(message).foregroundStyle(.red) }
+            if let message = sender.message { status(message, "exclamationmark.circle.fill", .red) }
         }
     }
 
@@ -61,6 +66,11 @@ struct SendView: View {
         }
     }
 
+    /// Only the picture is coloured, because green and red words are hard to read on white.
+    private func status(_ words: String, _ picture: String, _ colour: Color) -> some View {
+        Label { Text(words) } icon: { Image(systemName: picture).foregroundStyle(colour) }
+    }
+
     private func button(_ title: String, _ press: @escaping () async -> Void) -> some View {
         Button(title) { Task { await press() } }.disabled(sender.isBusy)
     }
@@ -89,6 +99,7 @@ struct Asking: ViewModifier {
 private struct QuestionView: View {
     let question: Sender.Question
     let sender: Sender
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         Form {
@@ -100,7 +111,9 @@ private struct QuestionView: View {
             case .update(let ask):
                 Section {
                     Text(ask.question).font(.headline)
-                    if let warning = ask.warning() { Label(warning, systemImage: "exclamationmark.triangle") }
+                    if let warning = ask.warning() { 
+                        Label { Text(warning) } icon: { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
+                    }
                 }
                 Section {
                     button("Update it") { await sender.update() }
@@ -121,7 +134,13 @@ private struct QuestionView: View {
             }
             Section { Button("Cancel", role: .cancel) { sender.question = nil } }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents(isLong ? [.large] : [.medium, .large])
+    }
+
+    /// Whether half the screen would hide some of the choices.
+    private var isLong: Bool {
+        if case .update(let ask) = question, ask.changedAt != nil { return true }
+        return typeSize > .xLarge
     }
 
     private var saveAsNew: some View {

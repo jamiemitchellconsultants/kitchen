@@ -18,9 +18,11 @@ struct ReviewView: View {
         Form {
             Section {
                 PlanView(room: draft.room).frame(height: 240)
-                TextField("Name", text: room.name).focused($focused, equals: "name")
+                LabeledContent("Name") {
+                    TextField("Name", text: room.name).multilineTextAlignment(.trailing).focused($focused, equals: "name")
+                }
             } footer: {
-                Text("Numbers are walls. Blue is a window, orange a door and green an open gap.")
+                Text("Numbers are walls. Blue is a window, orange a door and green an open gap. Check the measurements below, then send the room to Kitchen at the end.")
             }
 
             if let error = store.saveError {
@@ -52,7 +54,7 @@ struct ReviewView: View {
             Section {
                 ForEach(draft.room.services.indices, id: \.self) { i in
                     LabeledContent(draft.room.services[i].kind.rawValue.capitalized) {
-                        Text("\(draft.room.services[i].x), \(draft.room.services[i].y)")
+                        Text(verbatim: "\(draft.room.services[i].x), \(draft.room.services[i].y)")
                     }
                 }
                 .onDelete { store.draft?.room.services.remove(atOffsets: $0) }
@@ -95,6 +97,7 @@ struct ReviewView: View {
                     focused = nil
                     store.draft?.room.openings.remove(at: i)
                 }
+                .accessibilityLabel("Delete the \(opening.kind.rawValue) on wall \(opening.wall)")
             }
         }
     }
