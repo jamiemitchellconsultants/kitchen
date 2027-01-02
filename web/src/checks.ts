@@ -1,4 +1,4 @@
-import { clearZone, footprint, outsideBy, overlapDepth, shadow, wallsOf, type Point, type Wall } from './geometry'
+import { clearZone, footprint, nearestWall, outsideBy, overlapDepth, shadow, wallsOf, type Point, type Wall } from './geometry'
 import { areaOf, aroundCircles, circlesIn, roundedFront } from './cutout'
 import { hasWorktop, isHood, isInset, modelOf, type Placement, type Room } from './model'
 import { LEVEL } from './worktops'
@@ -16,13 +16,19 @@ export function findProblems(room: Room, placements: Placement[]): Problem[] {
   const problems: Problem[] = []
   const walls = wallsOf(room)
   const shapes = placements.map(footprint)
-  const top = (p: Placement) => p.elevation + p.height
+  const standing = placements.map((p, i) => {
+    const off = backsOnto(p) ? gapBehind(walls, p, shapes[i]) : null
+    if (!off || off.gap <= TOLERANCE || off.gap >= FREE) return null
+    return { ...off, isMeant: worktopReaches(off.wall, p, shapes[i], placements) }
+  })
 
   placements.forEach((p, i) => {
     const out = outsideBy(room, shapes[i])
     if (out > TOLERANCE) problems.push({ message: `${p.label} goes ${Math.round(out)} mm into a wall.`, placements: [i] })
-    const off = backsOnto(p) ? gapBehind(walls, p, shapes[i]) : null
-    if (off && off.gap > TOLERANCE && off.gap < FREE && !worktopReaches(off.wall, p, shapes[i], placements))
+    const off = standing[i]
+    const isInLine = (q: Placement, j: number) => standing[j]?.isMeant && standing[j].wall === off?.wall
+      && Math.abs(standing[j].gap - off.gap) <= TOLERANCE && areBeside(off.wall, p, q)
+    if (off && !off.isMeant && !placements.some(isInLine))
       problems.push({ message: `${p.label} stands ${off.gap} mm off wall ${off.wall.index}.`, placements: [i] })
     if (top(p) > room.ceilingHeight)
       problems.push({ message: `${p.label} is ${top(p) - room.ceilingHeight} mm too tall for the ceiling.`, placements: [i] })
@@ -51,9 +57,21 @@ export function findProblems(room: Room, placements: Placement[]): Problem[] {
       }
     }
   })
-  for (const s of room.services)
-    if (outsideBy(room, [s]) > TOLERANCE) problems.push({ message: `The ${s.kind} point is outside the room.`, placements: [] })
-  return problems
+  return [...problems, ...servicesOutside(room, walls)]
+}
+
+const top = (p: Placement) => p.elevation + p.height
+
+/** One line for each, and by which wall if there are several of a kind. */
+function servicesOutside(room: Room, walls: Wall[]): Problem[] {
+  const outside = room.services.filter(s => outsideBy(room, [s]) > TOLERANCE)
+  const lines = outside.map(({ kind, ...at }) => {
+    if (outside.filter(s => s.kind === kind).length === 1) return `The ${kind} point is outside the room.`
+    const wall = nearestWall(walls, at)
+    const here = outside.filter(s => s.kind === kind && nearestWall(walls, s) === wall).length
+    return here === 1 ? `The ${kind} point by wall ${wall.index} is outside the room.` : `${here} ${kind} points by wall ${wall.index} are outside the room.`
+  })
+  return [...new Set(lines)].map(message => ({ message, placements: [] }))
 }
 
 /** Whether its place is against a wall, rather than in a worktop or wherever there is room. */
@@ -71,10 +89,17 @@ function gapBehind(walls: Wall[], p: Placement, shape: Point[]): { wall: Wall; g
   }).sort((a, b) => a.gap - b.gap)[0] ?? null
 }
 
+/** Whether two units stand side by side along a wall, with nothing between them. */
+function areBeside(wall: Wall, p: Placement, q: Placement): boolean {
+  const a = shadow(wall, footprint(p)), b = shadow(wall, footprint(q))
+  const height = Math.min(top(p), top(q)) - Math.max(p.elevation, q.elevation)
+  return height > TOLERANCE && Math.abs(Math.max(a.from, b.from) - Math.min(a.to, b.to)) <= TOLERANCE
+}
+
 /** Whether a worktop on the unit goes back to the wall. Then the unit is set forward under it on purpose. */
 function worktopReaches(wall: Wall, p: Placement, shape: Point[], placements: Placement[]): boolean {
   const unit = shadow(wall, shape)
-  const covered = placements.filter(q => q.kind === 'worktop' && Math.abs(q.elevation - p.elevation - p.height) <= LEVEL)
+  const covered = placements.filter(q => q.kind === 'worktop' && Math.abs(q.elevation - top(p)) <= LEVEL)
     .map(q => shadow(wall, footprint(q))).filter(s => s.near <= TOLERANCE && s.far > unit.near)
     .reduce((sum, s) => sum + Math.max(0, Math.min(s.to, unit.to) - Math.max(s.from, unit.from)), 0)
   return covered > p.width / 2
