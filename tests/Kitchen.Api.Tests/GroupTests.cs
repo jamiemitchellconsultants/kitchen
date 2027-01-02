@@ -292,7 +292,7 @@ public class GroupTests(KitchenFactory factory) : IClassFixture<KitchenFactory>
     public async Task A_bad_place_to_carry_on_from_is_refused(string after)
     {
         var home = await factory.NewHousehold();
-        foreach (var list in new[] { "members", "invitations" })
+        foreach (var list in new[] { "members", "invitations", "keys" })
             Assert.Equal(HttpStatusCode.BadRequest, (await home.Client.GetAsync($"{list}?after={after}", Stop)).StatusCode);
     }
 }

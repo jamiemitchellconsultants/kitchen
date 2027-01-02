@@ -283,6 +283,27 @@ public class SignInTests(KitchenFactory factory) : IClassFixture<KitchenFactory>
     }
 
     [Fact]
+    public async Task A_session_is_refused_from_another_site_whatever_else_is_sent()
+    {
+        var (home, browser) = (await factory.NewHousehold(), factory.Browser());
+        await factory.SignInAs(browser, home.Owner);
+        browser.DefaultRequestHeaders.Remove("Origin");
+        async Task<HttpStatusCode> Add(string origin, string? authorization)
+        {
+            var request = new HttpRequestMessage(HttpMethod.Post, $"/api/groups/{home.Group}/products") { Content = JsonContent.Create(Hob()) };
+            request.Headers.Add("Origin", origin);
+            if (authorization is not null) request.Headers.Add("Authorization", authorization);
+            return (await browser.SendAsync(request, Stop)).StatusCode;
+        }
+
+        foreach (var authorization in new[] { null, "Basic bm9ib2R5", "Bearer something-else" })
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, await Add("https://evil.example.test", authorization));
+            Assert.Equal(HttpStatusCode.Created, await Add("http://localhost", authorization));
+        }
+    }
+
+    [Fact]
     public async Task Behind_a_proxy_the_address_is_the_one_the_browser_used()
     {
         await using var api = new KitchenFactory { Settings = { ["ForwardedHeaders_Enabled"] = "true", ["AllowedHosts"] = "kitchen.example.test" } };

@@ -4,7 +4,7 @@ using static Kitchen.Api.Database;
 namespace Kitchen.Api;
 
 /// <summary>Keeps people, and the groups they belong to.</summary>
-public sealed class AccountStore(NpgsqlDataSource db, InvitationStore invitations)
+public sealed class AccountStore(NpgsqlDataSource db, InvitationStore invitations, KeyStore keys)
 {
     /// <summary>Returns null when the person is not in the group or is deactivated, or there is no such group.</summary>
     public async Task<GroupRole?> RoleOf(Guid group, Guid person)
@@ -149,6 +149,7 @@ public sealed class AccountStore(NpgsqlDataSource db, InvitationStore invitation
             if (by != person && mine != GroupRole.Owner) return MemberChange.NotTheOwner;
             if (theirs == GroupRole.Owner) return MemberChange.NeedsAnOwner;
             await invitations.CancelAll(connection, person, group);
+            await keys.DeleteAll(connection, person, group);
             await Execute(new("delete from members where group_id = $1 and person_id = $2", connection), group, person);
             return MemberChange.Done;
         });

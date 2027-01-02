@@ -123,7 +123,7 @@ public static class Access
 
     public static IResult NotTheOwner() => Results.Problem("Only the group's owner can do this.", statusCode: 403);
 
-    private static bool IsSignedIn(this HttpContext http) => http.User.Identity is { IsAuthenticated: true };
+    public static bool IsSignedIn(this HttpContext http) => http.User.Identity is { IsAuthenticated: true };
 
     private static async Task<IResult?> Refusal(HttpContext http, GroupRole needed)
     {

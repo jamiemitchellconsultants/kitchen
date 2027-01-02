@@ -45,6 +45,15 @@ public record Invitation(Guid Id, string Label, GroupRole? Role, DateTime Expire
 /// <summary>A link just made. This is the only answer that holds its token.</summary>
 public record NewInvitation(Guid Id, string Label, GroupRole? Role, DateTime ExpiresAt, string Token);
 
+/// <summary>An access key, and who made it.</summary>
+public record AccessKey(Guid Id, string Name, GroupRole Role, string MadeBy, DateTime ExpiresAt);
+
+/// <summary>A key just made. This is the only answer that holds it.</summary>
+public record NewKey(Guid Id, string Name, GroupRole Role, DateTime ExpiresAt, string Key);
+
+/// <summary>What a key is good for: what its maker can do in the group, but never more than its own role.</summary>
+public record KeyUse(Guid Person, Guid Group, GroupRole Role);
+
 public enum InvitationState { Open, Used, Expired, Cancelled, Unknown }
 
 /// <summary>What a link's holder can know about it. The details are there only while it is open.</summary>
