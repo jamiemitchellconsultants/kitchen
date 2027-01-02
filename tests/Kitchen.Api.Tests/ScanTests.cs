@@ -223,10 +223,63 @@ public class ScanTests(KitchenFactory factory) : IClassFixture<KitchenFactory>
         var home = await factory.NewHousehold();
         var id = await Add(home.Client, "rooms", Sample("room.json"));
         var (scanner, seen) = (Scanner(home), (await Room(home.Client, id))["updatedAt"]!);
-        var answers = await Task.WhenAll(Update(scanner, id, seen), Update(home.Client, id, seen));
+        var lower = Scan(seen);
+        lower["ceilingHeight"] = 2380;
+        var answers = await Task.WhenAll(Update(scanner, id, seen), home.Client.PutAsJsonAsync($"rooms/{id}/scan", lower, Stop));
         Assert.Equal([HttpStatusCode.OK, HttpStatusCode.Conflict], answers.Select(answer => answer.StatusCode).Order());
         Assert.Equal((string?)(await Room(home.Client, id))["updatedAt"],
             (string?)(await Saved(HttpStatusCode.Conflict, Task.FromResult(answers.Single(answer => !answer.IsSuccessStatusCode))))["changedAt"]);
+    }
+
+    [Fact]
+    public async Task An_update_sent_again_changes_nothing_more()
+    {
+        var home = await factory.NewHousehold();
+        var (scanner, id) = (Scanner(home), (await Furnish(home, home.Owner)).Room);
+        Task<List<string>> Everything() => factory.Read<string>("""
+            select concat_ws(' ', id, updated_at, xmin, document) from rooms where id = $1
+            union all select concat_ws(' ', id, updated_at, xmin, document) from options where room_id = $1
+            """, id);
+        var seen = (await Room(home.Client, id))["updatedAt"]!;
+        var saved = await Saved(HttpStatusCode.OK, Update(scanner, id, seen));
+        var before = await Everything();
+        Assert.Equal(2, before.Count);
+
+        // The first answer was lost, so the phone still has the old time, or none.
+        foreach (var time in new[] { seen, null, saved["updatedAt"] }) Same(saved, await Saved(HttpStatusCode.OK, Update(scanner, id, time)));
+        foreach (var answer in await Task.WhenAll(Update(scanner, id, seen), Update(home.Client, id, seen)))
+            Same(saved, await Saved(HttpStatusCode.OK, Task.FromResult(answer)));
+        Assert.Equal(before, await Everything());
+    }
+
+    [Fact]
+    public async Task An_update_sent_again_after_a_change_asks_only_if_it_would_undo_something()
+    {
+        var home = await factory.NewHousehold();
+        var (scanner, id) = (Scanner(home), await Add(home.Client, "rooms", Sample("room.json")));
+        var seen = (await Room(home.Client, id))["updatedAt"]!;
+        var theirs = (await Saved(HttpStatusCode.OK, Update(scanner, id, seen)))["room"]!.DeepClone();
+        theirs["services"]!.AsArray().Add(new JsonObject { ["kind"] = "gas", ["x"] = 0, ["y"] = 900, ["height"] = 200 });
+        theirs["openings"]![1]!["hinge"] = "right";
+        var changed = await Saved(HttpStatusCode.OK, home.Client.PutAsJsonAsync($"rooms/{id}", theirs, Stop));
+        Same(changed, await Saved(HttpStatusCode.OK, Update(scanner, id, seen)));
+        Same(changed, await Room(home.Client, id));
+
+        foreach (var corner in new[] { 1, 2 }) theirs["corners"]![corner]!["x"] = 4300;
+        await Saved(HttpStatusCode.OK, home.Client.PutAsJsonAsync($"rooms/{id}", theirs, Stop));
+        await Asks(home.Client, id, () => Update(scanner, id, seen));
+    }
+
+    [Fact]
+    public async Task The_same_update_saved_while_one_waits_is_not_saved_twice()
+    {
+        var home = await factory.NewHousehold();
+        var id = await Add(home.Client, "rooms", Sample("room.json"));
+        var seen = (await Room(home.Client, id))["updatedAt"];
+        var answer = await Saved(HttpStatusCode.OK, factory.AskDuring(
+            $"update rooms set document = '{Updated().ToJsonString()}', updated_at = now() where id = '{id}'", () => Update(Scanner(home), id, seen)));
+        Assert.NotEqual((string?)seen, (string?)answer["updatedAt"]);
+        Same(await Room(home.Client, id), answer);
     }
 
     [Fact]

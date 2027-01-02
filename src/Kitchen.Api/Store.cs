@@ -51,8 +51,7 @@ public sealed class Store(NpgsqlDataSource db, JsonSerializerOptions json)
             returning id, updated_at, document
             """, ReadRoom, Id(group), Id(id), Document(room)) is not { } saved)
         {
-            var same = await First(connection, "select id, updated_at, document from rooms where group_id = $1 and id = $2 and document = $3",
-                ReadRoom, Id(group), Id(id), Document(room));
+            var same = await First(connection, SameRoom, ReadRoom, Id(group), Id(id), Document(room));
             return same is null ? new(Addition.Taken) : new(Addition.AlreadyThere, same);
         }
         await using (var there = Command(connection, "select count(*) from rooms where group_id = $1", Id(group)))
@@ -64,8 +63,9 @@ public sealed class Store(NpgsqlDataSource db, JsonSerializerOptions json)
     public Task<StoredRoom?> ReplaceRoom(Guid group, Guid id, Room room) => One(SaveRoom, ReadRoom, Id(group), Id(id), Document(room));
 
     /// <summary>
-    /// Updates a room from a corrected scan, if it is still as the phone last saw it. Returns null when there is no such
-    /// room. Nothing can change it in between, because its row is locked while this looks.
+    /// Updates a room from a corrected scan, if it is still as the phone last saw it. If that would change nothing, as when
+    /// the answer was lost and the phone sends it again, the room is given back as it is, whatever the phone saw. Returns
+    /// null when there is no such room. Nothing can change it in between, because its row is locked while this looks.
     /// </summary>
     public async Task<Rescanned?> UpdateRoom(Guid group, Guid id, ScannedRoom scan)
     {
@@ -73,11 +73,16 @@ public sealed class Store(NpgsqlDataSource db, JsonSerializerOptions json)
         await using var transaction = await connection.BeginTransactionAsync();
         if (await First(connection, "select id, updated_at, document from rooms where group_id = $1 and id = $2 for update",
             ReadRoom, Id(group), Id(id)) is not { } kept) return null;
+        var merged = Scans.Merge(kept.Room, scan);
+        if (await First(connection, SameRoom, ReadRoom, Id(group), Id(id), Document(merged)) is { } same) return new(Saved: same);
         if (scan.Seen?.ToUniversalTime() != kept.UpdatedAt) return new(ChangedAt: kept.UpdatedAt);
-        var saved = await First(connection, SaveRoom, ReadRoom, Id(group), Id(id), Document(Scans.Merge(kept.Room, scan)));
+        var saved = await First(connection, SaveRoom, ReadRoom, Id(group), Id(id), Document(merged));
         await transaction.CommitAsync();
         return new(Saved: saved);
     }
+
+    // Compared as the database keeps it, so how it was written makes no difference.
+    private const string SameRoom = "select id, updated_at, document from rooms where group_id = $1 and id = $2 and document = $3";
 
     // A later time for each change, even if two come at once or the clock is put back. The phone goes by the time to tell
     // whether a room has changed.
@@ -315,5 +320,7 @@ public enum Addition { Done, NoPlace, TooMany, TooBig, Taken, AlreadyThere }
 
 public record Added<T>(Addition Result, T? Saved = null) where T : class;
 
-/// <summary>What came of updating a room from a scan. Nothing was saved if the room had changed, and this says when.</summary>
+/// <summary>
+/// What came of updating a room from a scan: the room as it is now, or, if it had changed and nothing was saved, when.
+/// </summary>
 public record Rescanned(StoredRoom? Saved = null, DateTime? ChangedAt = null);
