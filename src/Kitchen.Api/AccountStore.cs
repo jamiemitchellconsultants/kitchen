@@ -85,9 +85,11 @@ public sealed class AccountStore(NpgsqlDataSource db, InvitationStore invitation
         await using var transaction = await connection.BeginTransactionAsync();
         // Changes to the group lock it and then its invitations, and accepting locks an invitation and then the group.
         // So this takes its turn first, and shuts the group to everyone only once it has the invitations. Otherwise
-        // two of them could wait for each other.
+        // two of them could wait for each other. Invitations and keys are locked in the order that CancelAll and
+        // DeleteAll lock them, which for someone in many groups don't wait for a turn.
         await Execute(new("select from groups where id = $1 for no key update", connection), group);
-        await Execute(new("select from invitations where group_id = $1 for update", connection), group);
+        await Execute(new("select from invitations where group_id = $1 order by id for update", connection), group);
+        await Execute(new("select from access_keys where group_id = $1 order by id for update", connection), group);
         await Execute(new("select from groups where id = $1 for update", connection), group);
         var deleted = await Execute(new("""
             delete from groups where id = $1
@@ -136,9 +138,11 @@ public sealed class AccountStore(NpgsqlDataSource db, InvitationStore invitation
                     """, connection), group, person) : 0;
                 if (handed == 0) return MemberChange.CannotEdit;
             }
+            // Links go before the member, here and when removing someone. Accepting locks a link and then waits for any
+            // change to its own member, so the other way round each could wait for the other.
+            if (role == GroupRole.View) await invitations.CancelAll(connection, person, group);
             await Execute(new("update members set role = $3 where group_id = $1 and person_id = $2", connection),
                 group, person, role.Text());
-            if (role == GroupRole.View) await invitations.CancelAll(connection, person, group);
             return MemberChange.Done;
         });
 

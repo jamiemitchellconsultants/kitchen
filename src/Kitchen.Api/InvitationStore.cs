@@ -59,10 +59,13 @@ public sealed class InvitationStore(NpgsqlDataSource db, TimeProvider clock)
     /// Cancels every unused link that someone made, for good: getting back the right to invite doesn't bring them back.
     /// Without a group, that is their links for every group and those that start one.
     /// </summary>
-    public Task CancelAll(NpgsqlConnection connection, Guid by, Guid? group) => Execute(new("""
-        update invitations set cancelled_at = $1
-        where created_by = $2 and ($3::uuid is null or group_id = $3) and accepted_at is null and cancelled_at is null
-        """, connection), Now, by, group);
+    public async Task CancelAll(NpgsqlConnection connection, Guid by, Guid? group)
+    {
+        const string unused = "created_by = $1 and ($2::uuid is null or group_id = $2) and accepted_at is null and cancelled_at is null";
+        // In the order that deleting a group locks them, so that the two can't wait for each other.
+        await Execute(new($"select from invitations where {unused} order by id for update", connection), by, group);
+        await Execute(new($"update invitations set cancelled_at = $3 where {unused}", connection), by, group, Now);
+    }
 
     public async Task<InvitationDetails> Look(byte[] hash) => await Find(db.CreateCommand(FindLink), hash) switch
     {

@@ -166,7 +166,7 @@ public class KeyTests(KitchenFactory factory) : IClassFixture<KitchenFactory>
         var (_, viewer) = await Join(home.Group, GroupRole.View);
         foreach (var role in new[] { "view", "edit" })
             Assert.Equal(HttpStatusCode.Forbidden, (await AskFor(viewer, role)).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, await Read(viewer, "keys"));
+        Assert.Empty(await Listed(viewer));
         Assert.Empty(await Listed(home.Client));
     }
 
@@ -233,6 +233,21 @@ public class KeyTests(KitchenFactory factory) : IClassFixture<KitchenFactory>
         Assert.Equal(HttpStatusCode.NotFound, await Delete(a, first));
         Assert.Equal(HttpStatusCode.NoContent, await Delete(home.Client, second));
         Assert.Equal("Layouts", (string)Assert.Single(await Listed(home.Client))["name"]!);
+    }
+
+    [Fact]
+    public async Task Someone_lowered_to_view_can_still_see_and_delete_their_keys()
+    {
+        var home = await factory.NewHousehold();
+        var (maker, client) = await Join(home.Group, GroupRole.Edit);
+        var (theirs, owners) = (await Created(AskFor(client, "view")), await Created(AskFor(home.Client, "view")));
+        (await home.Client.PutAsJsonAsync($"members/{maker}", new JsonObject { ["role"] = "view" }, Stop)).EnsureSuccessStatusCode();
+
+        Assert.Equal((Guid)theirs["id"]!, (Guid)Assert.Single(await Listed(client))["id"]!);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.DeleteAsync($"keys/{owners["id"]}", Stop)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"keys/{theirs["id"]}", Stop)).StatusCode);
+        Assert.Equal((Guid)owners["id"]!, (Guid)Assert.Single(await Listed(home.Client))["id"]!);
+        Assert.Equal(HttpStatusCode.Unauthorized, await Read(factory.Script((string)theirs["key"]!), "/openapi/v1.json"));
     }
 
     [Fact]

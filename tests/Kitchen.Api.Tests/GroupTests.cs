@@ -2,6 +2,8 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 
 namespace Kitchen.Api.Tests;
 
@@ -261,6 +263,40 @@ public class GroupTests(KitchenFactory factory) : IClassFixture<KitchenFactory>
             foreach (var status in new[] { await lowering, await leaving })
                 Assert.Contains(status, new[] { HttpStatusCode.NoContent, HttpStatusCode.NotFound });
         }
+    }
+
+    [Theory]
+    [InlineData("invitations", "taking away")]
+    [InlineData("invitations", "deleting")]
+    [InlineData("access_keys", "taking away")]
+    [InlineData("access_keys", "deleting")]
+    public async Task Links_and_keys_are_locked_in_the_order_of_their_ids(string table, string how)
+    {
+        // Two that each lock several must go in the same order, or each could wait for the other.
+        var home = await factory.NewHousehold();
+        Guid[] ids = [Guid.NewGuid(), Guid.NewGuid()];
+        var (low, high) = (ids.MinBy(id => id.ToString()), ids.MaxBy(id => id.ToString()));
+        foreach (var id in new[] { high, low })
+            await factory.Run(table == "invitations"
+                ? "insert into invitations (id, group_id, created_by, token_hash, label, role, expires_at) values ($1, $2, $3, sha256($1::text::bytea), '', 'view', now() + interval '1 day')"
+                : "insert into access_keys (id, group_id, person_id, key_hash, name, role, expires_at) values ($1, $2, $3, sha256($1::text::bytea), '', 'view', now() + interval '1 day')",
+                id, home.Group, home.Owner);
+
+        string Lock(Guid id) => $"select from {table} where id = '{id}' for update";
+        var answer = await factory.AskDuring(Lock(low), async () =>
+        {
+            if (how == "deleting") return (await home.Client.DeleteAsync("", Stop)).StatusCode;
+            await using var connection = await factory.Services.GetRequiredService<NpgsqlDataSource>().OpenConnectionAsync(Stop);
+            await using var transaction = await connection.BeginTransactionAsync(Stop);
+            if (table == "invitations") await factory.Services.GetRequiredService<InvitationStore>().CancelAll(connection, home.Owner, null);
+            else await factory.Services.GetRequiredService<KeyStore>().DeleteAll(connection, home.Owner, null);
+            await transaction.CommitAsync(Stop);
+            return HttpStatusCode.NoContent;
+        }, Lock(high));
+        Assert.Equal(HttpStatusCode.NoContent, answer);
+        Assert.Empty(await factory.Read<Guid>(table == "invitations"
+            ? "select id from invitations where group_id = $1 and cancelled_at is null"
+            : "select id from access_keys where group_id = $1", home.Group));
     }
 
     [Fact]

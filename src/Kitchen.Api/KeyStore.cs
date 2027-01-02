@@ -36,12 +36,17 @@ public sealed class KeyStore(NpgsqlDataSource db, TimeProvider clock)
     public async Task<bool> Delete(Guid group, Guid id, Guid by) => await Execute(db.CreateCommand("""
         delete from access_keys k using members m
         where k.group_id = $1 and k.id = $2 and m.group_id = $1 and m.person_id = $3
-            and (m.role = 'owner' or (m.role = 'edit' and k.person_id = $3))
+            and (m.role = 'owner' or k.person_id = $3)
         """), group, id, by) > 0;
 
     /// <summary>Deletes someone's keys for the group, or for every group when there is none.</summary>
-    public Task DeleteAll(NpgsqlConnection connection, Guid person, Guid? group) => Execute(
-        new("delete from access_keys where person_id = $1 and ($2::uuid is null or group_id = $2)", connection), person, group);
+    public async Task DeleteAll(NpgsqlConnection connection, Guid person, Guid? group)
+    {
+        const string theirs = "person_id = $1 and ($2::uuid is null or group_id = $2)";
+        // In the order that deleting a group locks them, so that the two can't wait for each other.
+        await Execute(new($"select from access_keys where {theirs} order by id for update", connection), person, group);
+        await Execute(new($"delete from access_keys where {theirs}", connection), person, group);
+    }
 
     /// <summary>Returns null when there is no such key, or it has ended.</summary>
     public async Task<KeyUse?> Find(byte[] hash) => (await Read(

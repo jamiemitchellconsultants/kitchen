@@ -297,6 +297,25 @@ public class InvitationTests(KitchenFactory factory) : IClassFixture<KitchenFact
         Assert.Equal([true], await factory.Read<bool>("select cancelled_at is not null from invitations where created_by = $1", maker));
     }
 
+    [Theory]
+    [InlineData("lowered")]
+    [InlineData("removed")]
+    public async Task Accepting_your_own_link_while_losing_the_right_to_invite_breaks_nothing(string how)
+    {
+        var (home, maker) = (await factory.NewHousehold(), Guid.NewGuid());
+        await factory.AddMember(home.Group, maker, GroupRole.Edit);
+        var link = await Invite(KitchenFactory.Inside(home.Group, factory.As(maker)), "view");
+        // The two steps of accepting that wait for others. The link is taken before, and the place in the group after.
+        var answer = await factory.AskDuring($"select from invitations where id = '{link["id"]}' for update",
+            () => how == "lowered"
+                ? home.Client.PutAsJsonAsync($"members/{maker}", new JsonObject { ["role"] = "view" }, Stop)
+                : home.Client.DeleteAsync($"members/{maker}", Stop),
+            $"insert into members (group_id, person_id, role) values ('{home.Group}', '{maker}', 'view') on conflict do nothing");
+        Assert.Equal(HttpStatusCode.NoContent, answer.StatusCode);
+        Assert.Equal(how == "lowered" ? "view" : null, await RoleOf(home.Group, maker));
+        await Says("cancelled", (string)link["token"]!);
+    }
+
     [Fact]
     public async Task Cancelling_looks_again_at_who_is_asking()
     {

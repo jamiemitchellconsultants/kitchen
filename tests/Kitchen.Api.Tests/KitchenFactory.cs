@@ -165,9 +165,9 @@ public class KitchenFactory : WebApplicationFactory<Program>
 
     /// <summary>
     /// Makes a change and saves it only once the request is waiting for it, or has answered. That is how things go when
-    /// the request starts first and the change is saved first.
+    /// the request starts first and the change is saved first. What comes next, if anything, is done just before saving.
     /// </summary>
-    public async Task<HttpResponseMessage> AskDuring(string change, Func<Task<HttpResponseMessage>> ask)
+    public async Task<T> AskDuring<T>(string change, Func<Task<T>> ask, string? next = null)
     {
         var stop = TestContext.Current.CancellationToken;
         await using var connection = await Services.GetRequiredService<NpgsqlDataSource>().OpenConnectionAsync(stop);
@@ -177,6 +177,8 @@ public class KitchenFactory : WebApplicationFactory<Program>
         while (!asked.IsCompleted
             && !(await Read<bool>("select exists (select from pg_stat_activity where $1 = any(pg_blocking_pids(pid)))", connection.ProcessID)).Single())
             await Task.Delay(5, stop);
+        if (next is not null)
+            await using (var command = new NpgsqlCommand(next, connection)) await command.ExecuteNonQueryAsync(stop);
         await transaction.CommitAsync(stop);
         return await asked;
     }

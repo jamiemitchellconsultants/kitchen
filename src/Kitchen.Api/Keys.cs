@@ -15,8 +15,9 @@ public static class Keys
     public static void MapKeys(this RouteGroupBuilder api)
     {
         var keys = api.MapGroup("/keys").PeopleOnly().WithTags("Access keys");
+        // Someone who can now only view still sees the keys they made, and can delete them.
         keys.MapGet("/", (Guid group, Cursor? after, HttpContext http, KeyStore store) =>
-            store.List(group, http.Role() == GroupRole.Owner ? null : http.Visitor().Person, after)).Needs(GroupRole.Edit);
+            store.List(group, http.Role() == GroupRole.Owner ? null : http.Visitor().Person, after)).Needs(GroupRole.View);
         keys.MapPost("/", async (Guid group, KeyRequest asked, HttpContext http, KeyStore store) =>
         {
             if (Groups.OneLine(asked.Name) is not { Length: > 0 } name)
@@ -27,7 +28,7 @@ public static class Keys
                 : await http.RefusalNow();
         }).Produces<NewKey>(201).Needs(GroupRole.Edit);
         keys.MapDelete("/{id:guid}", async (Guid group, Guid id, HttpContext http, KeyStore store) =>
-            await store.Delete(group, id, http.Visitor().Person) ? Results.NoContent() : await http.RefusalNow()).Needs(GroupRole.Edit);
+            await store.Delete(group, id, http.Visitor().Person) ? Results.NoContent() : await http.RefusalNow()).Needs(GroupRole.View);
     }
 
     /// <summary>The key that a request was sent with, without its prefix. It need not be one of ours.</summary>
