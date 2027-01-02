@@ -1,11 +1,11 @@
-import { SignedOutError, type KitchenApi, type Me } from './api'
+import { SomeoneElseError, type KitchenApi, type Me } from './api'
 import type { DesignOption, StoredOption } from './model'
 
 const DELAY = 500
 /** Browsers let a closing page send 64 KB in all. This leaves room for what goes with each design. */
 const CLOSING_LIMIT = 60_000
 
-/** A design as it is on the page. The `api` is that of the group it was changed in. */
+/** A design as it is on the page. The `api` is that of whoever changed it, in the group it was changed in. */
 export type Change = { api: KitchenApi; roomId: string; id: string; option: DesignOption }
 
 /** How many designs aren't saved yet, in every group and room, and how many of those have been tried. */
@@ -42,11 +42,6 @@ export class Saving {
   #onTheirWay = new Map<Promise<unknown>, string>()
   #closingSize = 0
   #listeners = new Set<(event: SavingEvent) => void>()
-  #person: string | null = null
-  // Someone else can sign in with this browser while the page isn't in front. Each time that could have happened is
-  // counted, and nothing is sent until who it is has been asked since.
-  #doubts = 1
-  #settled = 0
   #checking: Promise<Me> | null = null
   #whoIsIt: () => Promise<Me>
 
@@ -86,11 +81,6 @@ export class Saving {
 
   /** Saves a design by itself, without keeping it if that fails. */
   async deliver({ api, roomId, id, option }: Change): Promise<StoredOption> {
-    if (this.#inDoubt) {
-      const person = this.#person
-      await this.check()
-      if (this.#person !== person) throw new Error('Someone else has signed in.')
-    }
     const size = sizeOf(option)
     // Then the browser finishes sending it even if the page closes.
     const keepalive = this.#closingSize + size <= CLOSING_LIMIT
@@ -116,76 +106,65 @@ export class Saving {
     return found.map(o => ({ ...o, option: newer.get(o.id) ?? o.option }))
   }
 
-  /** Takes a design out before it is deleted. Put back what this gives if the design stays after all. */
+  /** Takes a design out before it is deleted, once nothing of it is on its way. Gives what waited, if anything did. */
   async take(id: string): Promise<Change | null> {
-    const change = this.#waiting.get(id)
-    if (!change) return null
-    clearTimeout(change.timer)
-    this.#waiting.delete(id)
-    this.#count()
-    const { sent, sending, api, roomId, option } = change
-    return (await sending) && sent === option ? null : { api, roomId, id, option }
+    for (let change; (change = this.#waiting.get(id));) {
+      clearTimeout(change.timer)
+      if (!change.sending) {
+        this.#letGo([change])
+        return change
+      }
+      await change.sending
+    }
+    return null
   }
 
-  /** Lets everything go, after signing out. */
-  forget() {
-    this.#clear()
-    this.#person = null
-    this.doubt()
+  /** Puts back what was taken, because the design stays after all. Anything newer stays instead. */
+  putBack(taken: Change) {
+    if (!this.#waiting.has(taken.id)) this.put(taken)
   }
 
-  /** Nothing more is sent until who is signed in has been asked again. */
-  doubt() { this.#doubts++ }
+  /**
+   * Sends everything, and gives what to ask before doing something that loses what is left, in one group or in all.
+   * null means that nothing would be lost.
+   */
+  async lossBefore(what: string, groupId?: string): Promise<string | null> {
+    await this.sendAll()
+    const { length } = this.#of(groupId)
+    if (!length) return null
+    return length === 1 ? `Your last change isn't saved. ${what} anyway, and lose it?`
+      : `${length} options have changes that aren't saved. ${what} anyway, and lose them?`
+  }
 
-  /** Asks who is signed in. Changes made by anyone else are let go, never sent. */
+  /** Lets go of what waits in a group that is no longer theirs, or of everything after signing out. */
+  forget(groupId?: string) { this.#letGo(this.#of(groupId)) }
+
+  /** Asks who is signed in, and lets go of what anyone else changed. */
   check(): Promise<Me> {
     return this.#checking ??= this.#ask().finally(() => { this.#checking = null })
   }
 
   async #ask() {
-    const doubts = this.#doubts
     const me = await this.#whoIsIt()
-    const lost = this.#person === null || this.#person === me.id ? 0 : this.#waiting.size
-    if (lost) this.#clear()
-    this.#person = me.id
-    this.#settled = doubts
-    this.#tell({ kind: 'me', me, lost })
+    const others = this.#of().filter(c => c.api.person !== me.id)
+    this.#letGo(others)
+    this.#tell({ kind: 'me', me, lost: others.length })
     return me
   }
 
-  /** The page is no longer in front. */
-  away() {
-    void this.sendAll()
-    this.doubt()
-  }
-
-  /** The page is in front again. */
+  /** The page is in front again. Who is signed in, and what they can do, may have changed. */
   async back() {
-    try {
-      if (this.#inDoubt) await this.check()
-    } catch {
-      // What waits says why when it is tried.
-    }
+    await this.check().catch(() => { /* What waits says why when it is tried. */ })
     await this.sendAll()
   }
 
-  /** Sends what it can as the page closes, when there is no time to wait for an answer. */
-  leave() {
-    if (this.#inDoubt) return
-    for (const change of this.#waiting.values()) {
-      clearTimeout(change.timer)
-      if (change.sent !== change.option) void this.#start(change)
-    }
-  }
-
-  /** Whether closing the page now could lose a change. */
+  /** Whether closing the page now could lose a change, even if everything is sent. */
   wouldLose(): boolean {
-    const changes = [...this.#waiting.values()]
-    return changes.length > 0 && (this.#inDoubt || changes.some(c => c.failed)
-      || changes.reduce((sum, c) => sum + sizeOf(c.option), 0) > CLOSING_LIMIT)
+    const changes = this.#of()
+    // One behind another of the same design can't go until that arrives.
+    return changes.some(c => c.failed || (c.sending && c.sent !== c.option))
+      || changes.reduce((sum, c) => sum + sizeOf(c.option), 0) > CLOSING_LIMIT
   }
-
-  get #inDoubt() { return this.#settled !== this.#doubts }
 
   #start(change: Waiting) { return change.sending = this.#try(change) }
 
@@ -198,12 +177,12 @@ export class Saving {
       if (change.option === option && this.#isWaiting(change)) this.#waiting.delete(change.id)
       return true
     } catch (e) {
-      if (e instanceof SignedOutError) this.doubt()
+      // Then this is let go, unless they have signed in again by now.
+      if (e instanceof SomeoneElseError) await this.check().catch(() => { /* Tried again later. */ })
       // It may have been taken out or let go by now.
       if (!this.#isWaiting(change)) return false
       if (isRefusal(e)) {
-        clearTimeout(change.timer)
-        this.#waiting.delete(change.id)
+        this.#letGo([change])
         this.#tell({ kind: 'refused', id: change.id, roomId: change.roomId, name: option.name, why: e })
       } else {
         change.failed = true
@@ -211,15 +190,18 @@ export class Saving {
       }
       return false
     } finally {
-      // Unless a newer one left without waiting for this.
-      if (change.sent === option) change.sent = change.sending = undefined
+      change.sent = change.sending = undefined
       this.#count()
     }
   }
 
-  #clear() {
-    for (const { timer } of this.#waiting.values()) clearTimeout(timer)
-    this.#waiting.clear()
+  #of(groupId?: string) { return [...this.#waiting.values()].filter(c => !groupId || c.api.groupId === groupId) }
+
+  #letGo(changes: Waiting[]) {
+    for (const { id, timer } of changes) {
+      clearTimeout(timer)
+      this.#waiting.delete(id)
+    }
     this.#count()
   }
 

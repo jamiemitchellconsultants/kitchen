@@ -2,7 +2,7 @@ import { useRef, useState, type FormEvent } from 'react'
 import { ServerError, type Member, type Role } from './api'
 import { Invitations, ShowMore } from './Invitations'
 import { roleNames } from './people'
-import { useGroup, useList, useSession, type OnError } from './session'
+import { useGroup, useList, useMoveFocus, useSession, type OnError } from './session'
 
 /** Who is in the group and what they can do, and links for others to join it. */
 export function PeopleView({ onError }: { onError: OnError }) {
@@ -14,7 +14,14 @@ export function PeopleView({ onError }: { onError: OnError }) {
   const [changes, setChanges] = useState(0)
   const busy = useRef(false)
   const title = useRef<HTMLHeadingElement>(null)
+  const moveFocus = useMoveFocus()
   const owns = mine === 'owner'
+
+  /** Back to the button that opened the form. */
+  const close = (button: 'rename' | 'delete') => {
+    setOpen(null)
+    moveFocus(button)
+  }
 
   /** Does one thing at a time. If it is refused, what is on the page is probably out of date. */
   const attempt = async (work: () => Promise<unknown>, said = '') => {
@@ -64,6 +71,7 @@ export function PeopleView({ onError }: { onError: OnError }) {
 
   /** Goes back to the plan, of another group if they have one. */
   const goneFrom = async () => {
+    saving.forget(groupId)
     // First, or the plan would ask for what is no longer theirs.
     await refresh()
     window.location.hash = ''
@@ -72,7 +80,8 @@ export function PeopleView({ onError }: { onError: OnError }) {
   const leave = () => {
     if (!window.confirm(`Leave "${groupName}"? You'll need another invitation to come back.`)) return
     void attempt(async () => {
-      await saving.sendAll()
+      const question = await saving.lossBefore('Leave', groupId)
+      if (question && !window.confirm(question)) return
       await api.removeMember(me.id)
       await goneFrom()
     })
@@ -96,9 +105,9 @@ export function PeopleView({ onError }: { onError: OnError }) {
       <section>
         <div className="title">
           <h2 ref={title} tabIndex={-1}>{groupName}</h2>
-          {owns && open !== 'rename' && <button onClick={() => setOpen('rename')}>Rename</button>}
+          {owns && open !== 'rename' && <button id="rename" onClick={() => setOpen('rename')}>Rename</button>}
         </div>
-        {open === 'rename' && <Rename name={groupName} onSave={rename} onCancel={() => setOpen(null)} />}
+        {open === 'rename' && <Rename name={groupName} onSave={rename} onCancel={() => close('rename')} />}
         <p className="done" role="status">{done}</p>
         <div className="table">
           <table>
@@ -133,10 +142,10 @@ export function PeopleView({ onError }: { onError: OnError }) {
 
       <section>
         {!owns ? <button className="danger" onClick={leave}>Leave this group</button>
-          : open === 'delete' ? <DeleteGroup name={groupName} onDelete={deleteGroup} onCancel={() => setOpen(null)} />
+          : open === 'delete' ? <DeleteGroup name={groupName} onDelete={deleteGroup} onCancel={() => close('delete')} />
           : <>
             <p className="hint">To leave, first hand the group over to someone who can edit.</p>
-            <button className="danger" onClick={() => setOpen('delete')}>Delete group</button>
+            <button id="delete" className="danger" onClick={() => setOpen('delete')}>Delete group</button>
           </>}
       </section>
     </main>

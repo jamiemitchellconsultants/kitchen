@@ -376,6 +376,52 @@ public class SignInTests(KitchenFactory factory) : IClassFixture<KitchenFactory>
     }
 
     [Fact]
+    public async Task A_request_meant_for_someone_else_is_refused_before_it_does_anything()
+    {
+        var home = await factory.NewHousehold();
+        var other = await factory.NewHousehold();
+        async Task<HttpResponseMessage> Ask(HttpMethod method, string path, params string[] person)
+        {
+            var request = new HttpRequestMessage(method, path) { Content = method == HttpMethod.Post ? JsonContent.Create(Hob()) : null };
+            if (person.Length > 0) Assert.True(request.Headers.TryAddWithoutValidation("X-Kitchen-Person", person));
+            return await home.Client.SendAsync(request, Stop);
+        }
+
+        foreach (var wrong in new[] { [other.Owner.ToString()], [Guid.Empty.ToString()], ["someone"], new[] { home.Owner.ToString(), other.Owner.ToString() } })
+            foreach (var (method, path) in new[] { (HttpMethod.Post, "products"), (HttpMethod.Get, "products"), (HttpMethod.Get, "/api/me"), (HttpMethod.Post, "/sign-out"), (HttpMethod.Get, "/api/nothing") })
+            {
+                var refused = await Ask(method, path, wrong);
+                Assert.Equal(HttpStatusCode.Unauthorized, refused.StatusCode);
+                Assert.Equal("someoneElse", (string?)(await refused.Content.ReadFromJsonAsync<JsonObject>(Stop))!["code"]);
+                Assert.Null(SessionSet(refused));
+            }
+        Assert.Empty((await home.Client.GetFromJsonAsync<JsonArray>("products", Stop))!);
+
+        Assert.Equal(HttpStatusCode.Created, (await Ask(HttpMethod.Post, "products", home.Owner.ToString())).StatusCode);
+        Assert.Equal(HttpStatusCode.Created, (await Ask(HttpMethod.Post, "products", home.Owner.ToString().ToUpperInvariant())).StatusCode);
+        Assert.Equal(HttpStatusCode.Created, (await Ask(HttpMethod.Post, "products")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Who_a_request_is_meant_for_changes_nothing_for_agents_or_when_signed_out()
+    {
+        var home = await factory.NewHousehold();
+        var agent = factory.Agent(home.Owner, "kitchen:view");
+        agent.DefaultRequestHeaders.Add("X-Kitchen-Person", Guid.NewGuid().ToString());
+        Assert.Equal(HttpStatusCode.OK, (await agent.GetAsync($"/api/groups/{home.Group}/products", Stop)).StatusCode);
+
+        // Nobody, and someone whose session has ended, are told that they are signed out.
+        await factory.Deactivate(home.Owner);
+        foreach (var client in new[] { factory.Nobody(), home.Client })
+        {
+            client.DefaultRequestHeaders.Add("X-Kitchen-Person", Guid.NewGuid().ToString());
+            var refused = await client.GetAsync("/api/me", Stop);
+            Assert.Equal(HttpStatusCode.Unauthorized, refused.StatusCode);
+            Assert.DoesNotContain("someoneElse", await refused.Content.ReadAsStringAsync(Stop));
+        }
+    }
+
+    [Fact]
     public async Task Behind_a_proxy_the_address_is_the_one_the_browser_used()
     {
         await using var api = new KitchenFactory { Settings = { ["ForwardedHeaders_Enabled"] = "true", ["AllowedHosts"] = "kitchen.example.test" } };

@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import type { Invitation, NewInvitation, PageOf, Role } from './api'
 import { untilDay } from './people'
-import { inviteLink, useList, type Listed, type OnError } from './session'
+import { inviteLink, useList, useMoveFocus, type Listed, type OnError } from './session'
 
 type InvitationsApi = {
   invitations: (after?: string) => Promise<PageOf<Invitation>>
@@ -25,6 +25,7 @@ export function Invitations({ api, title, example, asksRole = false, reloads = 0
   const [role, setRole] = useState<Role>('view')
   const [made, setMade] = useState<NewInvitation | null>(null)
   const [busy, setBusy] = useState(false)
+  const moveFocus = useMoveFocus()
 
   const invite = async (e: FormEvent) => {
     e.preventDefault()
@@ -52,12 +53,14 @@ export function Invitations({ api, title, example, asksRole = false, reloads = 0
       onError(e as Error)
       waiting.reload()
     }
+    // The list goes with the last of them.
+    moveFocus('invite')
   }
 
   return (
     <>
       <section>
-        <h2>{title}</h2>
+        <h2 id="invite" tabIndex={-1}>{title}</h2>
         <form className="invite" onSubmit={invite}>
           <label>For <input maxLength={100} placeholder={example} value={label} onChange={e => setLabel(e.target.value)} /></label>
           {asksRole && (

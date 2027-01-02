@@ -83,7 +83,8 @@ export function useOptions(roomId: string, onError: OnError) {
     try {
       await api.deleteOption(id)
     } catch (e) {
-      if (waiting) saving.put(waiting)
+      // As it is now, because it may have been changed and saved meanwhile.
+      if (waiting) saving.putBack({ ...waiting, option: latest.current.find(o => o.id === id)?.option ?? waiting.option })
       throw e
     }
     await saving.take(id)

@@ -1,14 +1,16 @@
-import { Fragment, useRef, useState } from 'react'
+import { Fragment, useMemo, useRef, useState } from 'react'
 import { adminApi, ServerError, type KnownGroup, type KnownPerson } from './api'
 import { Copy, Invitations, ShowMore } from './Invitations'
-import { groups as countGroups, lastHere, megabytes, people as countPeople, standing } from './people'
-import { useList, useSession, type OnError } from './session'
+import { groups as countGroups, lastHere, megabytes, outcome, people as countPeople, standing } from './people'
+import { useList, useMoveFocus, useSession, type OnError } from './session'
 
 /** Who uses this site and what they have, without what is in it. */
 export function AdminView({ onError }: { onError: OnError }) {
   const { me, refresh } = useSession()
-  const people = useList(adminApi.people, onError, [])
-  const groups = useList(adminApi.groups, onError, [])
+  const api = useMemo(() => adminApi(me.id), [me.id])
+  const people = useList(api.people, onError, [api])
+  const groups = useList(api.groups, onError, [api])
+  const moveFocus = useMoveFocus()
   // Only ever here, so it is gone once they leave the page or press Done.
   const [password, setPassword] = useState<{ id: string; text: string } | null>(null)
   const [done, setDone] = useState('')
@@ -38,30 +40,32 @@ export function AdminView({ onError }: { onError: OnError }) {
     // Whether a group can be handed on goes by its owner, and deactivating someone cancels the links they made.
     groups.reload()
     setChanges(n => n + 1)
+    // The button that was pressed may have gone. The row's name comes just before those that are there now.
+    moveFocus(`person-${person.id}`)
   }
 
   const deactivate = (person: KnownPerson) => {
     if (!person.deactivated && !window.confirm(
       `Deactivate ${person.name}? They'll be signed out everywhere, and links they made will stop working. Their groups stay, and you can reactivate them.`)) return
     void attempt(async () => {
-      const now = await adminApi.deactivate(person.id)
+      const now = await api.deactivate(person.id)
       show(now)
       if (password?.id === person.id) setPassword(null)
-      return now.keycloakPending ? '' : `${person.name} is deactivated.`
+      return outcome(now, 'deactivate')
     })
   }
 
   const reactivate = (person: KnownPerson) => attempt(async () => {
-    const now = await adminApi.reactivate(person.id)
+    const now = await api.reactivate(person.id)
     show(now)
-    return now.deactivated ? `${person.name} is still deactivated.` : `${person.name} can sign in again.`
+    return outcome(now, 'reactivate')
   })
 
   const newPassword = (person: KnownPerson) => {
     if (!window.confirm(`Give ${person.name} a new password? The old one will stop working, and they'll be signed out everywhere.`)) return
     void attempt(async () => {
       setPassword(null)
-      setPassword({ id: person.id, text: (await adminApi.newPassword(person.id)).password })
+      setPassword({ id: person.id, text: (await api.newPassword(person.id)).password })
       return ''
     })
   }
@@ -69,15 +73,16 @@ export function AdminView({ onError }: { onError: OnError }) {
   const handOn = (group: KnownGroup, to: { id: string; name: string }) => {
     if (!window.confirm(`Hand "${group.name}" over to ${to.name}? They'll be its owner.`)) return
     void attempt(async () => {
-      await adminApi.handOn(group.id, to.id)
+      await api.handOn(group.id, to.id)
       groups.reload()
+      moveFocus(`group-${group.id}`)
       return `${to.name} owns "${group.name}" now.`
     })
   }
 
   return (
     <main className="people">
-      <Invitations api={adminApi} title="Invite a household" example="The Joneses" reloads={changes} onError={onError} />
+      <Invitations api={api} title="Invite a household" example="The Joneses" reloads={changes} onError={onError} />
 
       <section>
         <h2>People</h2>
@@ -91,7 +96,7 @@ export function AdminView({ onError }: { onError: OnError }) {
               {people.items?.map(p => (
                 <Fragment key={p.id}>
                   <tr>
-                    <th scope="row">{p.name}{p.id === me.id && <span className="quiet"> (you)</span>}</th>
+                    <th scope="row" id={`person-${p.id}`} tabIndex={-1}>{p.name}{p.id === me.id && <span className="quiet"> (you)</span>}</th>
                     <td>{p.email}</td>
                     <td>{countGroups(p.groups)}</td>
                     <td>{lastHere(p.lastSeenAt)}</td>
@@ -101,7 +106,7 @@ export function AdminView({ onError }: { onError: OnError }) {
                       {p.id !== me.id && <div className="buttons">
                         {(!p.deactivated || p.keycloakPending) && <button className="danger" aria-label={`Deactivate ${p.name}`} onClick={() => deactivate(p)}>Deactivate</button>}
                         {p.deactivated ? <button aria-label={`Reactivate ${p.name}`} onClick={() => void reactivate(p)}>Reactivate</button>
-                          : <button aria-label={`New password for ${p.name}`} onClick={() => newPassword(p)}>New password</button>}
+                          : <button id={`password-${p.id}`} aria-label={`New password for ${p.name}`} onClick={() => newPassword(p)}>New password</button>}
                       </div>}
                     </td>
                   </tr>
@@ -113,7 +118,7 @@ export function AdminView({ onError }: { onError: OnError }) {
                             aria-describedby="password-once" value={password.text} onFocus={e => e.target.select()} />
                           <Copy key={`copy ${password.text}`} text={password.text} />
                           <span id="password-once">You won't see this password again. {p.name} must change it when they sign in.</span>
-                          <button onClick={() => setPassword(null)}>Done</button>
+                          <button onClick={() => { setPassword(null); moveFocus(`password-${p.id}`) }}>Done</button>
                         </div>
                       </td>
                     </tr>
@@ -136,7 +141,7 @@ export function AdminView({ onError }: { onError: OnError }) {
             <tbody>
               {groups.items?.map(g => (
                 <tr key={g.id}>
-                  <th scope="row">{g.name}</th>
+                  <th scope="row" id={`group-${g.id}`} tabIndex={-1}>{g.name}</th>
                   <td>{g.owner ?? 'No owner'}{g.ownerDeactivated && <span className="quiet"> (deactivated)</span>}</td>
                   <td>{countPeople(g.people)}</td>
                   <td>{megabytes(g.bytes)}</td>

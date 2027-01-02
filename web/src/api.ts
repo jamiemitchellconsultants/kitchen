@@ -39,6 +39,11 @@ export class SignedOutError extends Error {
   constructor() { super("You've been signed out.") }
 }
 
+/** Someone else has signed in with this browser since the page was opened, so the server did nothing. */
+export class SomeoneElseError extends Error {
+  constructor() { super('Someone else is signed in with this browser now.') }
+}
+
 /** The server refused, or had a fault. `status` is the HTTP status it answered with. */
 export class ServerError extends Error {
   status: number
@@ -48,23 +53,32 @@ export class ServerError extends Error {
   }
 }
 
-const signedOutListeners = new Set<() => void>()
+type SessionChange = 'signedOut' | 'someoneElse'
+const sessionListeners = new Set<(change: SessionChange) => void>()
 
-/** Calls back whenever the server answers that nobody is signed in, whatever it was asked for. */
-export function watchSignedOut(listener: () => void) {
-  signedOutListeners.add(listener)
-  return () => { signedOutListeners.delete(listener) }
+/** Calls back whenever the server answers that whoever asked isn't signed in now, whatever they asked for. */
+export function watchSession(listener: (change: SessionChange) => void) {
+  sessionListeners.add(listener)
+  return () => { sessionListeners.delete(listener) }
 }
 
-async function send(method: string, address: string, body?: unknown, keepalive = false): Promise<Response> {
+/**
+ * `person` is who the request is for. Only the server knows who this browser is signed in as when it arrives, and it
+ * refuses what is meant for someone else. null is for asking who that is, and for when nobody is signed in.
+ */
+async function send(person: string | null, method: string, address: string, body?: unknown, keepalive = false): Promise<Response> {
   const response = await fetch(address, {
     method, keepalive,
-    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+    headers: {
+      ...(person !== null && { 'X-Kitchen-Person': person }),
+      ...(body !== undefined && { 'Content-Type': 'application/json' }),
+    },
     body: body === undefined ? undefined : JSON.stringify(body),
   }).catch(() => { throw new Error("The server couldn't be reached. Check your connection.") })
   if (response.status === 401) {
-    for (const listener of signedOutListeners) listener()
-    throw new SignedOutError()
+    const isSomeoneElse = (await response.json().catch(() => null))?.code === 'someoneElse'
+    for (const listener of sessionListeners) listener(isSomeoneElse ? 'someoneElse' : 'signedOut')
+    throw isSomeoneElse ? new SomeoneElseError() : new SignedOutError()
   }
   if (!response.ok) {
     const problem = await response.json().catch(() => null)
@@ -75,47 +89,49 @@ async function send(method: string, address: string, body?: unknown, keepalive =
   return response
 }
 
-async function request<T>(method: string, address: string, body?: unknown, keepalive?: boolean): Promise<T> {
-  const response = await send(method, address, body, keepalive)
+async function request<T>(person: string | null, method: string, address: string, body?: unknown, keepalive?: boolean): Promise<T> {
+  const response = await send(person, method, address, body, keepalive)
   return response.status === 204 ? (undefined as T) : response.json()
 }
 
 const from = (after?: string) => (after === undefined ? '' : `?after=${encodeURIComponent(after)}`)
 
 export const accountApi = {
-  me: () => request<Me>('GET', '/api/me'),
-  look: (token: string) => request<Look>('POST', '/api/invitations/look', { token }),
+  me: () => request<Me>(null, 'GET', '/api/me'),
+  look: (token: string, person?: string) => request<Look>(person ?? null, 'POST', '/api/invitations/look', { token }),
   /** `groupName` is for a link that starts a group. */
-  accept: (token: string, groupName?: string) =>
-    request<{ group: { id: string; name: string } }>('POST', '/api/invitations/accept', { token, groupName }),
+  accept: (token: string, person: string, groupName?: string) =>
+    request<{ group: { id: string; name: string } }>(person, 'POST', '/api/invitations/accept', { token, groupName }),
   /** Answers where to go next, to sign out of Keycloak too. */
-  signOut: () => request<{ url: string }>('POST', '/sign-out'),
+  signOut: (person: string) => request<{ url: string }>(person, 'POST', '/sign-out'),
 }
 
-const person = (id: string) => `/api/admin/people/${id}`
-
 /** What only an admin can ask for. */
-export const adminApi = {
-  people: (after?: string) => request<PageOf<KnownPerson>>('GET', `/api/admin/people${from(after)}`),
-  deactivate: (id: string) => request<KnownPerson>('POST', `${person(id)}/deactivate`),
-  reactivate: (id: string) => request<KnownPerson>('POST', `${person(id)}/reactivate`),
-  newPassword: (id: string) => request<{ password: string }>('POST', `${person(id)}/new-password`),
-  groups: (after?: string) => request<PageOf<KnownGroup>>('GET', `/api/admin/groups${from(after)}`),
-  handOn: (groupId: string, to: string) => request<void>('PUT', `/api/admin/groups/${groupId}/owner`, { person: to }),
-  invitations: (after?: string) => request<PageOf<Invitation>>('GET', `/api/admin/invitations${from(after)}`),
-  invite: (label: string) => request<NewInvitation>('POST', '/api/admin/invitations', { label }),
-  cancelInvitation: (id: string) => request<void>('DELETE', `/api/admin/invitations/${id}`),
+export function adminApi(admin: string) {
+  const ask = <T>(method: string, path: string, body?: unknown) => request<T>(admin, method, `/api/admin/${path}`, body)
+  return {
+    people: (after?: string) => ask<PageOf<KnownPerson>>('GET', `people${from(after)}`),
+    deactivate: (id: string) => ask<KnownPerson>('POST', `people/${id}/deactivate`),
+    reactivate: (id: string) => ask<KnownPerson>('POST', `people/${id}/reactivate`),
+    newPassword: (id: string) => ask<{ password: string }>('POST', `people/${id}/new-password`),
+    groups: (after?: string) => ask<PageOf<KnownGroup>>('GET', `groups${from(after)}`),
+    handOn: (groupId: string, to: string) => ask<void>('PUT', `groups/${groupId}/owner`, { person: to }),
+    invitations: (after?: string) => ask<PageOf<Invitation>>('GET', `invitations${from(after)}`),
+    invite: (label: string) => ask<NewInvitation>('POST', 'invitations', { label }),
+    cancelInvitation: (id: string) => ask<void>('DELETE', `invitations/${id}`),
+  }
 }
 
 export type KitchenApi = ReturnType<typeof kitchenApi>
 
-/** Everything one group owns. What it sends goes to that group, even if another is showing by then. */
-export function kitchenApi(groupId: string) {
+/** Everything one group owns, for one person. What it sends stays theirs, and goes to that group, whatever is showing by then. */
+export function kitchenApi(groupId: string, person: string) {
   const ask = <T>(method: string, path: string, body?: unknown, keepalive?: boolean) =>
-    request<T>(method, `/api/groups/${groupId}/${path}`, body, keepalive)
+    request<T>(person, method, `/api/groups/${groupId}/${path}`, body, keepalive)
   return {
-    rename: (name: string) => request<Membership>('PUT', `/api/groups/${groupId}`, { name }),
-    deleteGroup: () => request<void>('DELETE', `/api/groups/${groupId}`),
+    groupId, person,
+    rename: (name: string) => request<Membership>(person, 'PUT', `/api/groups/${groupId}`, { name }),
+    deleteGroup: () => request<void>(person, 'DELETE', `/api/groups/${groupId}`),
     members: (after?: string) => ask<PageOf<Member>>('GET', `members${from(after)}`),
     /** Making someone the owner hands the group over. */
     changeRole: (id: string, role: Role) => ask<void>('PUT', `members/${id}`, { role }),
@@ -133,7 +149,7 @@ export function kitchenApi(groupId: string) {
     copyOption: (id: string, name: string) => ask<StoredOption>('POST', `options/${id}/copy`, { name }),
     deleteOption: (id: string) => ask<void>('DELETE', `options/${id}`),
     notes: () => ask<Note[]>('GET', 'notes'),
-    readNote: async (note: Note) => (await send('GET', addressOf(groupId, note))).text(),
+    readNote: async (note: Note) => (await send(person, 'GET', addressOf(groupId, note))).text(),
     products: () => ask<StoredProduct[]>('GET', 'products'),
     readProduct: (from: { url: string } | { text: string }) => ask<ProductDetails>('POST', 'products/read', from),
     addProduct: (product: Product) => ask<StoredProduct>('POST', 'products', product),

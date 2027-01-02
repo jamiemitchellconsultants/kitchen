@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { AdminView } from './AdminView'
-import { accountApi, SignedOutError, watchSignedOut, type Me } from './api'
+import { accountApi, SignedOutError, SomeoneElseError, watchSession, type Me } from './api'
 import { catalogue, makePlacement } from './catalogue'
 import { figuresFor, findProblems, priceOf } from './checks'
 import { FinishesEditor, NameField, UnitEditor } from './Inspector'
@@ -49,6 +49,9 @@ const NOT_SAVED = 'not saved'
 export function App() {
   // null is signed out, and undefined is not known yet.
   const [me, setMe] = useState<Me | null>()
+  const [cannotAsk, setCannotAsk] = useState(false)
+  /** Who was here last, to notice when it is someone else. */
+  const last = useRef<string | null>(null)
   /** The session ended while they were here. What they were doing stays on the page. */
   const [ended, setEnded] = useState(false)
   const [checks, setChecks] = useState(0)
@@ -64,13 +67,16 @@ export function App() {
 
   const clear = useCallback((about: string) => setMessages(all => (all.some(m => m.about === about) ? all.filter(m => m.about !== about) : all)), [])
   const onError: OnError = useCallback((why, about) => {
-    // Said once for the whole page, with a way to sign in.
-    if (why instanceof SignedOutError) return
+    // Said once for the whole page.
+    if (why instanceof SignedOutError || why instanceof SomeoneElseError) return
     const text = why instanceof Error ? why.message : why
     setMessages(all => [...all.filter(m => m.about !== (about ?? text)), { about: about ?? text, text }])
   }, [])
 
-  const check = useCallback(() => saving.check().then(() => undefined, onError), [saving, onError])
+  const check = useCallback(() => saving.check().then(() => setCannotAsk(false), e => {
+    setCannotAsk(true)
+    onError(e)
+  }), [saving, onError])
 
   useEffect(() => {
     // A second link opened in the same tab changes only the part after the #.
@@ -88,8 +94,11 @@ export function App() {
 
   useEffect(() => {
     const stopWatching = [
-      watchSignedOut(() => {
-        saving.doubt()
+      watchSession(change => {
+        if (change === 'someoneElse') {
+          void check()
+          return
+        }
         // An invitation starts again with signing in. Anything else stays as it is.
         setMe(now => (invited.current ? null : now ?? null))
         setEnded(true)
@@ -106,7 +115,10 @@ export function App() {
           setMe(event.me)
           setEnded(false)
           setChecks(n => n + 1)
-          if (event.lost) onError(`You're signed in as ${event.me.name} now. The last change made with the other account wasn't saved.`)
+          if (last.current !== null && last.current !== event.me.id) {
+            onError(`You're signed in as ${event.me.name || event.me.email} now.${event.lost ? " The last change made with the other account wasn't saved." : ''}`)
+          }
+          last.current = event.me.id
         }
       }),
     ]
@@ -115,24 +127,23 @@ export function App() {
   }, [saving, check, clear, onError])
 
   useEffect(() => {
-    const away = () => saving.away(), back = () => void saving.back(), leave = () => saving.leave()
-    const shownOrHidden = () => (document.visibilityState === 'hidden' ? away() : back())
+    const send = () => void saving.sendAll(), back = () => void saving.back()
+    // Hidden may be the last that is heard of a page on a phone.
+    const shownOrHidden = () => (document.visibilityState === 'hidden' ? send() : back())
     const closing = (e: BeforeUnloadEvent) => {
       if (!saving.wouldLose()) return
       // The browser asks them to stay. This may be done before they answer.
-      void saving.sendAll()
+      send()
       e.preventDefault()
     }
     document.addEventListener('visibilitychange', shownOrHidden)
-    window.addEventListener('blur', away)
     window.addEventListener('focus', back)
-    window.addEventListener('pagehide', leave)
+    window.addEventListener('pagehide', send)
     window.addEventListener('beforeunload', closing)
     return () => {
       document.removeEventListener('visibilitychange', shownOrHidden)
-      window.removeEventListener('blur', away)
       window.removeEventListener('focus', back)
-      window.removeEventListener('pagehide', leave)
+      window.removeEventListener('pagehide', send)
       window.removeEventListener('beforeunload', closing)
     }
   }, [saving])
@@ -142,23 +153,22 @@ export function App() {
     setGroupId(id)
   }
 
-  const openInvited = (id: string) => {
-    sessionStorage.removeItem(INVITATION)
+  const openInvited = (id: string, accepted: boolean) => {
+    if (accepted) sessionStorage.removeItem(INVITATION)
     localStorage.setItem('group', id)
     window.location.replace('/')
   }
 
+  const person = me?.id
   const signOut = useCallback(async () => {
     // Nothing can be changed from here on, or it would be lost.
     setLeaving(true)
     try {
-      if (!(await saving.sendAll())) {
-        const { waiting } = saving.status
-        const what = waiting > 1 ? `${waiting} options have changes that aren't saved` : "Your last change isn't saved"
-        if (!window.confirm(`${what}. Sign out anyway, and lose ${waiting > 1 ? 'them' : 'it'}?`)) return
-      }
-      const { url } = await accountApi.signOut()
+      const question = await saving.lossBefore('Sign out')
+      if (question && !window.confirm(question)) return
+      const { url } = await accountApi.signOut(person!)
       saving.forget()
+      last.current = null
       if (!invited.current) {
         sessionStorage.removeItem(INVITATION)
         setInvitation(null)
@@ -170,7 +180,7 @@ export function App() {
     } finally {
       setLeaving(false)
     }
-  }, [saving, onError])
+  }, [saving, person, onError])
 
   const session = useMemo(() => me && { me, saving, checks, refresh: check, signOut: () => void signOut() }, [me, saving, checks, check, signOut])
 
@@ -185,9 +195,9 @@ export function App() {
       {messages.map(({ about, text }) => (
         <div key={about} className="error" role="alert">{text}<button onClick={() => clear(about)}>Dismiss</button></div>
       ))}
-      {me === undefined ? messages.length > 0 && <main className="empty"><button onClick={() => void check()}>Try again</button></main>
+      {me === undefined ? cannotAsk && <main className="empty"><button onClick={() => void check()}>Try again</button></main>
         : isInvited ? (
-          <InvitePage token={invitation} me={me} onOpen={openInvited} onDead={() => sessionStorage.removeItem(INVITATION)} onAnotherAccount={() => void signOut()} />
+          <InvitePage token={invitation} me={me} onOpen={openInvited} onAnotherAccount={() => void signOut()} />
         ) : me === null ? <SignedOut />
         : session && (
           <SessionContext value={session}>

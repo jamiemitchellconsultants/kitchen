@@ -77,6 +77,7 @@ app.UseStaticFiles();
 
 app.UseAuthentication();
 app.UseDeactivation();
+app.UseSamePerson();
 app.UseSameOrigin();
 app.UseAuthorization();
 app.UseRateLimiter();

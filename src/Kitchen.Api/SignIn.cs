@@ -167,6 +167,20 @@ public static class SignIn
             : request.Headers["Sec-Fetch-Site"] == "same-origin";
     });
 
+    /// <summary>
+    /// Refuses a request from a page that someone else has open, because this browser has signed in as another person since.
+    /// Only the server knows that when the request arrives. The page says who it is for in X-Kitchen-Person. It goes after
+    /// UseDeactivation, so that someone whose session has ended is told that instead.
+    /// </summary>
+    public static void UseSamePerson(this WebApplication app) => app.Use(async (http, next) =>
+    {
+        if (!http.IsSignedIn() || http.Visitor() is not { IsAgent: false } visitor
+            || !http.Request.Headers.TryGetValue("X-Kitchen-Person", out var meant)
+            || (Guid.TryParse(meant.ToString(), out var person) && person == visitor.Person)) await next(http);
+        else await Results.Problem("Someone else is signed in with this browser now.", statusCode: 401,
+            extensions: new Dictionary<string, object?> { ["code"] = "someoneElse" }).ExecuteAsync(http);
+    });
+
     /// <summary>Goes first, so that every answer carries these, the error pages included.</summary>
     public static void UseSecurityHeaders(this WebApplication app) => app.Use((http, next) =>
     {

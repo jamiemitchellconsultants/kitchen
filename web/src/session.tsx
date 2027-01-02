@@ -1,5 +1,5 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { kitchenApi, type KitchenApi, type Look, type Me, type Membership, type PageOf, type Role } from './api'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { accountApi, kitchenApi, ServerError, SignedOutError, type KitchenApi, type Look, type Me, type Membership, type PageOf, type Role } from './api'
 import type { Saving } from './saving'
 
 export type Group = Membership & { canEdit: boolean; api: KitchenApi }
@@ -19,6 +19,39 @@ export function inviteStep(me: Me | null, look: Look): 'dead' | 'signIn' | 'name
   if (!me) return 'signIn'
   if (!look.group) return 'nameGroup'
   return me.groups.some(g => g.id === look.group!.id) ? 'member' : 'join'
+}
+
+export type InviteNext =
+  /** Try to accept it, in case it was this person who used it. Only accepting can tell. */
+  | { to: 'accept' }
+  | { to: 'show'; look: Look }
+  /** They are in it, and the link has done its work. */
+  | { to: 'group'; groupId: string }
+  /** It changed since it was looked at, and looking says how. */
+  | { to: 'lookAgain' }
+  | { to: 'signIn' }
+  | { to: 'say'; problem: string }
+  | { to: 'noLink' }
+
+/** What follows from looking at a link, and from accepting it if that has been tried. */
+export function inviteNext(look: Look, isSignedIn: boolean, accepted?: { group: { id: string } } | Error): InviteNext {
+  if (!accepted) return look.state === 'used' && isSignedIn ? { to: 'accept' } : { to: 'show', look }
+  if (!(accepted instanceof Error)) return { to: 'group', groupId: accepted.group.id }
+  if (accepted instanceof SignedOutError) return { to: 'signIn' }
+  if (accepted instanceof ServerError && [404, 409].includes(accepted.status)) return look.state === 'open' ? { to: 'lookAgain' } : { to: 'show', look }
+  return { to: 'say', problem: accepted.message }
+}
+
+/** Finds out what a link is good for, without using it up. */
+export async function openInvitation(token: string | null, person?: string): Promise<InviteNext> {
+  if (!token) return { to: 'noLink' }
+  try {
+    const look = await accountApi.look(token, person)
+    const next = inviteNext(look, person !== undefined)
+    return next.to === 'accept' ? inviteNext(look, true, await accountApi.accept(token, person!).catch((e: Error) => e)) : next
+  } catch (e) {
+    return { to: 'say', problem: (e as Error).message }
+  }
 }
 
 export const inviteLink = (origin: string, token: string) => `${origin}/invite#${token}`
@@ -51,8 +84,9 @@ export function useSavingStatus() {
 const GroupContext = createContext<Group | null>(null)
 
 export function GroupProvider({ group: { id, name, role }, children }: { group: Membership; children: ReactNode }) {
+  const { me: { id: person } } = useSession()
   // Kept for as long as the group is the same, because a new one makes everything load again.
-  const api = useMemo(() => kitchenApi(id), [id])
+  const api = useMemo(() => kitchenApi(id, person), [id, person])
   const group = useMemo(() => ({ id, name, role, canEdit: canEdit(role), api }), [id, name, role, api])
   return <GroupContext value={group}>{children}</GroupContext>
 }
@@ -128,4 +162,11 @@ export function useList<T extends { id: string }>(ask: (after?: string) => Promi
     items, hasMore: next !== undefined, more: next === undefined || loading ? undefined : () => void more(),
     change: how => setItems(all => all && how(all)), reload: () => setReloads(n => n + 1),
   }
+}
+
+/** Moves the keyboard to what has this id once the page has changed, for when the button that was pressed goes. */
+export function useMoveFocus() {
+  const [to, setTo] = useState<{ id: string } | null>(null)
+  useEffect(() => { if (to) document.getElementById(to.id)?.focus() }, [to])
+  return useCallback((id: string) => setTo({ id }), [])
 }

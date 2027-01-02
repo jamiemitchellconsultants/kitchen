@@ -31,3 +31,11 @@ export function standing({ deactivated, keycloakPending }: KnownPerson): string 
   if (!deactivated) return null
   return keycloakPending ? "Shut out of Kitchen. Their sign-in account couldn't be reached: press Deactivate again." : 'Deactivated'
 }
+
+/** What came of pressing the button, going by the row that came back. */
+export function outcome(person: KnownPerson, asked: 'deactivate' | 'reactivate'): string {
+  const { name, deactivated, keycloakPending } = person
+  if (keycloakPending) return `${name}: ${standing(person)}`
+  if (asked === 'reactivate') return deactivated ? `${name} is still deactivated.` : `${name} can sign in again.`
+  return deactivated ? `${name} is deactivated.` : `${name} is active.`
+}
