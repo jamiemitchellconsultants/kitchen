@@ -346,7 +346,7 @@ it('finds each page in the address', () => {
 })
 
 it('finds the privacy page', () => {
-  expect(['/privacy', '/', '/invite', '/privacy/more', '/privacy-policy'].map(isPrivacyPage)).toEqual([true, false, false, false, false])
+  expect(['/privacy', '/privacy/', '/Privacy', '/', '/invite', '/privacy/more', '/privacy-policy'].map(isPrivacyPage)).toEqual([true, true, true, false, false, false, false])
 })
 
 it('links to an email or web address to write to, and to nothing else', () => {
@@ -364,14 +364,22 @@ describe('a room in the address', () => {
     expect(roomInAddress(`#room/${g.toUpperCase()}/${r.toUpperCase()}`)).toEqual({ groupId: g, roomId: r })
   })
 
-  it.each(['', '#', '#room', `#room/${g}`, `#room/${g}/`, `#room/${g}/${r}/more`, `#rooms/${g}/${r}`, `#room/../${r}`, `#notes/${g}/${r}`])('is not seen in %s', hash => {
-    expect(roomInAddress(hash)).toBeNull()
+  it.each(['', '#', '#room', '#rooms', `#rooms/${g}/${r}`, `#notes/${g}/${r}`])('is not asked for in %s', hash => {
+    expect([roomInAddress(hash), signInAddress(hash)]).toEqual([null, '/sign-in'])
+  })
+
+  it.each(['#room/', '#room/x', `#room/${g}`, `#room/${g}/`, `#room/${g}/${r}/more`, `#room/../${r}`, '#ROOM/%00'])('is asked for in %s, and is no room', async hash => {
+    const room = roomInAddress(hash)!
+    expect(room).toEqual({ groupId: '', roomId: '' })
+    expect(await canOpenRoom(jo(g), room)).toBe(false)
+    expect(server).not.toHaveBeenCalled()
+    // What can't be read isn't sent along, only that a room was asked for.
+    expect(signInAddress(hash)).toBe('/sign-in?returnUrl=%2F%23room%2F')
   })
 
   it('belongs to the planner, and is still asked for after signing in', () => {
     expect(pageInAddress(`#room/${g}/${r}`)).toEqual({ page: 'planner' })
     expect(signInAddress(`#room/${g}/${r}`)).toBe(`/sign-in?returnUrl=%2F%23room%2F${g}%2F${r}`)
-    expect(['', '#notes', '#room/x'].map(signInAddress)).toEqual(['/sign-in', '/sign-in', '/sign-in'])
   })
 
   it('opens only if it is there, in a group of theirs', async () => {

@@ -532,7 +532,7 @@ public class SignInTests(KitchenFactory factory) : IClassFixture<KitchenFactory>
         {
             await File.WriteAllTextAsync(Path.Combine(folder.FullName, "index.html"), "<title>Kitchen planner</title>", Stop);
             await using var api = new KitchenFactory { Settings = { ["webroot"] = folder.FullName } };
-            foreach (var path in new[] { "/", "/invite", "/invite?from=post", "/privacy" })
+            foreach (var path in new[] { "/", "/invite", "/invite?from=post", "/privacy", "/privacy/", "/Privacy" })
             {
                 var response = await api.Nobody().GetAsync(path, Stop);
                 Assert.Equal("text/html", response.Content.Headers.ContentType?.MediaType);
