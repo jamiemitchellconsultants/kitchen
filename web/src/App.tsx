@@ -13,7 +13,7 @@ import { PlanView } from './PlanView'
 import { ProductPanel } from './ProductPanel'
 import { money, placeProduct, replaceWith } from './products'
 import { Saving, savingWords, whoIsHereNow } from './saving'
-import { GroupProvider, groupToShow, mayStillWork, SessionContext, useGroup, useLoad, useSavingStatus, useSession, type Group, type OnError } from './session'
+import { GroupProvider, groupToShow, mayStillWork, SessionContext, signedInScreen, useGroup, useLoad, useSavingStatus, useSession, type Group, type OnError } from './session'
 import { useOptions } from './useOptions'
 import { CameraLink, View3D, type View3DHandle, type Viewpoint } from './View3D'
 
@@ -238,7 +238,6 @@ function NoGroup() {
       <p className="lead">You need an invitation. Ask someone to send you a link, then open it.</p>
       <div className="buttons">
         {isInvited && <OpenInvitation />}
-        {me.admin && <a className="button" href="#admin">Admin</a>}
         <button onClick={signOut}>Sign out</button>
       </div>
       <p className="who">You're signed in as {me.name || me.email}.</p>
@@ -252,8 +251,11 @@ function SignedIn({ groupId, onGroup, onError, onSuccess }: {
   const { me } = useSession()
   const page = usePage()
   const group = groupToShow(me.groups, groupId)
+  const screen = signedInScreen(me)
+  // Whatever the address asks for, as the other pages belong to a group.
+  if (screen === 'admin') return <><Header page="admin" group={null} /><AdminView onError={onError} /></>
+  if (screen === 'noGroup' || !group) return <NoGroup />
   const admin = page.page === 'admin' && me.admin && <AdminView onError={onError} />
-  if (!group) return admin ? <><Header page="admin" group={null} />{admin}</> : <NoGroup />
   return (
     <GroupProvider group={group}>
       {/* Starts again for each group, so that one group's rooms are never asked for in another. */}
