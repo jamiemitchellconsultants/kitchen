@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { accountApi, kitchenApi, type Me } from './api'
 import type { DesignOption, StoredOption } from './model'
-import { Saving, savingWords, type SavingEvent } from './saving'
+import { Saving, savingWords, whoIsHereNow, type SavingEvent } from './saving'
 
 const design = (notes: string, size = 0): DesignOption => ({ name: 'Galley', notes: notes + 'x'.repeat(size), placements: [] })
 const answer = (status: number, body?: unknown) => new Response(body === undefined ? null : JSON.stringify(body), { status })
@@ -243,6 +243,24 @@ describe('saving', () => {
     expect(await saving.lossBefore('Sign out')).toBeNull()
   })
 
+  it('stops signing out when a change is refused just then, and goes on the next time', async () => {
+    refuse = () => answer(403, { detail: 'Because.' })
+    change('o1', 'a')
+    expect(await saving.beforeSigningOut()).toEqual({ stop: true })
+    expect(told('refused')).toHaveLength(1)
+    expect(await saving.beforeSigningOut()).toEqual({ stop: false, ask: null })
+  })
+
+  it('asks before signing out loses a change, and stops for one refused beside it', async () => {
+    offline()
+    change('o1', 'a')
+    expect(await saving.beforeSigningOut()).toEqual({ stop: false, ask: "Your last change isn't saved. Sign out anyway, and lose it?" })
+    change('o2', 'b')
+    let answers = 0
+    refuse = () => (++answers === 1 ? answer(500) : answer(403))
+    expect(await saving.beforeSigningOut()).toEqual({ stop: true })
+  })
+
   it('says in words what is not saved', () => {
     expect(savingWords(true, { waiting: 0, failing: 0 })).toBe('Saved')
     expect(savingWords(true, { waiting: 2, failing: 0 })).toBe('Saving…')
@@ -302,6 +320,39 @@ describe('someone else signing in', () => {
     await later()
     expect(saves).toMatchObject([{ as: 'sam', notes: 'mine' }])
     expect(meantFor).toEqual(['jo', 'sam'])
+  })
+
+  it('keeps nothing of the first person in what the second changes', async () => {
+    change('o1', 'a')
+    signedIn = sam
+    change('o1', 'b', { person: 'sam' })
+    await saving.check()
+    await later()
+    expect(saves).toMatchObject([{ as: 'sam', notes: 'b' }])
+    expect(meantFor).toEqual(['sam'])
+    expect(saving.status).toEqual({ waiting: 0, failing: 0 })
+  })
+
+  it('leaves what the second changes alone when the first save of the design comes back', async () => {
+    let arrive = () => {}
+    refuse = () => new Promise(done => { arrive = () => { refuse = null; done(answer(200, {})) } })
+    change('o1', 'a')
+    await later()
+    signedIn = sam
+    change('o1', 'b', { person: 'sam' })
+    arrive()
+    await later()
+    expect(saves.map(s => [s.as, s.notes])).toEqual([['jo', 'a'], ['sam', 'b']])
+    expect(saving.status.waiting).toBe(0)
+  })
+
+  it('is told to whoever is here now, and so is every change that was let go', () => {
+    expect(whoIsHereNow(jo, null, 0)).toBeNull()
+    expect(whoIsHereNow(jo, 'jo', 0)).toBeNull()
+    expect(whoIsHereNow(jo, 'jo', 1)).toBe("A change made with another account wasn't saved.")
+    expect(whoIsHereNow(jo, null, 2)).toBe("Changes to 2 options made with another account weren't saved.")
+    expect(whoIsHereNow(jo, 'sam', 0)).toBe("You're signed in as Jo Smith now.")
+    expect(whoIsHereNow({ ...jo, name: '' }, 'sam', 1)).toBe("You're signed in as jo@example.test now. A change made with another account wasn't saved.")
   })
 
   it('finds out from the server, and then asks who it is', async () => {

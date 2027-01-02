@@ -5,7 +5,7 @@ import { accountApi, adminApi, kitchenApi, ServerError, SignedOutError, SomeoneE
 import { readKitchenFile } from './kitchenFile'
 import type { DesignOption } from './model'
 import { addressOf, type Note } from './notes'
-import { failedSignIn, pageInAddress, tokenInAddress } from './pages'
+import { failedSignIn, isInvitePage, pageInAddress, tokenInAddress } from './pages'
 import { lastHere, megabytes, outcome, people, standing, untilDay } from './people'
 import { canEdit, groupToShow, inviteLink, inviteNext, inviteStep, openInvitation } from './session'
 
@@ -140,6 +140,12 @@ describe('an invitation', () => {
     expect(tokenInAddress({ pathname: '/invite', hash: '#abc' })).toBe('abc')
     expect(tokenInAddress({ pathname: '/invite', hash: '' })).toBeNull()
     expect(tokenInAddress({ pathname: '/', hash: '#people' })).toBeNull()
+  })
+
+  it('has one page, whatever token is left in the tab', () => {
+    expect(isInvitePage('/invite')).toBe(true)
+    expect(isInvitePage('/')).toBe(false)
+    expect(isInvitePage('/invited')).toBe(false)
   })
 })
 

@@ -53,9 +53,11 @@ export class Saving {
   }
 
   put({ api, roomId, id, option }: Change) {
-    const change: Waiting = this.#waiting.get(id) ?? { api, roomId, id, option, failed: false }
+    const waiting = this.#waiting.get(id)
+    clearTimeout(waiting?.timer)
+    // What someone else changed is not this person's to save.
+    const change: Waiting = waiting?.api.person === api.person ? waiting : { api, roomId, id, option, failed: false }
     change.option = option
-    clearTimeout(change.timer)
     change.timer = setTimeout(() => void this.send(id), DELAY)
     this.#waiting.set(id, change)
     this.#count()
@@ -134,6 +136,21 @@ export class Saving {
     if (!length) return null
     return length === 1 ? `Your last change isn't saved. ${what} anyway, and lose it?`
       : `${length} options have changes that aren't saved. ${what} anyway, and lose them?`
+  }
+
+  /**
+   * Sends everything before signing out. It stops when a change is refused just then, so that they can read why. By the
+   * next time that change is gone. Otherwise `ask` is what `lossBefore` gives.
+   */
+  async beforeSigningOut(): Promise<{ stop: true } | { stop: false; ask: string | null }> {
+    let refused = false
+    const stopWatching = this.watch(event => { if (event.kind === 'refused') refused = true })
+    try {
+      const ask = await this.lossBefore('Sign out')
+      return refused ? { stop: true } : { stop: false, ask }
+    } finally {
+      stopWatching()
+    }
   }
 
   /** Lets go of what waits in a group that is no longer theirs, or of everything after signing out. */
@@ -215,6 +232,16 @@ export class Saving {
   }
 
   #tell(event: SavingEvent) { for (const listener of [...this.#listeners]) listener(event) }
+}
+
+/** What to tell them once it is known who is signed in. `before` is who it was, and `lost` how many designs were let go. */
+export function whoIsHereNow(me: Me, before: string | null, lost: number): string | null {
+  const words = [
+    before !== null && before !== me.id && `You're signed in as ${me.name || me.email} now.`,
+    lost > 0 && (lost === 1 ? "A change made with another account wasn't saved."
+      : `Changes to ${lost} options made with another account weren't saved.`),
+  ].filter(Boolean)
+  return words.length ? words.join(' ') : null
 }
 
 /** What the header says about it. */

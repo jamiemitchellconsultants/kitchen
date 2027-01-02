@@ -12,9 +12,12 @@ export function pageInAddress(hash: string): Page {
   return { page: 'planner' }
 }
 
+/** Invitations have one page. A token that is left in the tab shows nothing anywhere else. */
+export const isInvitePage = (pathname: string) => pathname === '/invite'
+
 /** The token of an invitation, which is after the # so that it is never sent to the server by itself. */
 export const tokenInAddress = ({ pathname, hash }: { pathname: string; hash: string }): string | null =>
-  (pathname === '/invite' && hash.slice(1)) || null
+  (isInvitePage(pathname) && hash.slice(1)) || null
 
 /** If the address is marked as coming back from a sign-in that failed, gives it without the mark. */
 export function failedSignIn(address: string): string | null {

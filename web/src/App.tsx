@@ -7,12 +7,12 @@ import { FinishesEditor, NameField, UnitEditor } from './Inspector'
 import { InvitePage } from './InvitePage'
 import { readKitchenFile } from './kitchenFile'
 import { isInset, type DesignOption, type KitchenFile, type Placement, type Product, type StoredRoom } from './model'
-import { failedSignIn, noteAddress, pageInAddress, tokenInAddress, type Page } from './pages'
+import { failedSignIn, isInvitePage, noteAddress, pageInAddress, tokenInAddress, type Page } from './pages'
 import { PeopleView } from './PeopleView'
 import { PlanView } from './PlanView'
 import { ProductPanel } from './ProductPanel'
 import { money, placeProduct, replaceWith } from './products'
-import { Saving, savingWords } from './saving'
+import { Saving, savingWords, whoIsHereNow } from './saving'
 import { GroupProvider, groupToShow, SessionContext, useGroup, useLoad, useSavingStatus, useSession, type Group, type OnError } from './session'
 import { useOptions } from './useOptions'
 import { CameraLink, View3D, type View3DHandle, type Viewpoint } from './View3D'
@@ -60,10 +60,7 @@ export function App() {
   const [messages, setMessages] = useState<{ about: string; text: string }[]>([])
   const [saving] = useState(() => new Saving(accountApi.me))
   const [invitation, setInvitation] = useState(takeInvitation)
-  // Signing out, and a sign-in that goes wrong, can come back to the front page with the invitation still to be used.
-  const isInvited = window.location.pathname === '/invite' || (invitation !== null && !me?.groups.length && !me?.admin)
-  const invited = useRef(isInvited)
-  invited.current = isInvited
+  const isInvited = isInvitePage(window.location.pathname)
 
   const clear = useCallback((about: string) => setMessages(all => (all.some(m => m.about === about) ? all.filter(m => m.about !== about) : all)), [])
   const onError: OnError = useCallback((why, about) => {
@@ -100,7 +97,7 @@ export function App() {
           return
         }
         // An invitation starts again with signing in. Anything else stays as it is.
-        setMe(now => (invited.current ? null : now ?? null))
+        setMe(now => (isInvited ? null : now ?? null))
         setEnded(true)
       }),
       saving.watch(event => {
@@ -115,16 +112,15 @@ export function App() {
           setMe(event.me)
           setEnded(false)
           setChecks(n => n + 1)
-          if (last.current !== null && last.current !== event.me.id) {
-            onError(`You're signed in as ${event.me.name || event.me.email} now.${event.lost ? " The last change made with the other account wasn't saved." : ''}`)
-          }
+          const words = whoIsHereNow(event.me, last.current, event.lost)
+          if (words) onError(words)
           last.current = event.me.id
         }
       }),
     ]
     void check()
     return () => { for (const stop of stopWatching) stop() }
-  }, [saving, check, clear, onError])
+  }, [saving, check, clear, onError, isInvited])
 
   useEffect(() => {
     const send = () => void saving.sendAll(), back = () => void saving.back()
@@ -164,12 +160,12 @@ export function App() {
     // Nothing can be changed from here on, or it would be lost.
     setLeaving(true)
     try {
-      const question = await saving.lossBefore('Sign out')
-      if (question && !window.confirm(question)) return
+      const before = await saving.beforeSigningOut()
+      if (before.stop || (before.ask && !window.confirm(before.ask))) return
       const { url } = await accountApi.signOut(person!)
       saving.forget()
       last.current = null
-      if (!invited.current) {
+      if (!isInvited) {
         sessionStorage.removeItem(INVITATION)
         setInvitation(null)
       }
@@ -180,7 +176,7 @@ export function App() {
     } finally {
       setLeaving(false)
     }
-  }, [saving, person, onError])
+  }, [saving, person, onError, isInvited])
 
   const session = useMemo(() => me && { me, saving, checks, refresh: check, signOut: () => void signOut() }, [me, saving, checks, check, signOut])
 
@@ -198,32 +194,36 @@ export function App() {
       {me === undefined ? cannotAsk && <main className="empty"><button onClick={() => void check()}>Try again</button></main>
         : isInvited ? (
           <InvitePage token={invitation} me={me} onOpen={openInvited} onAnotherAccount={() => void signOut()} />
-        ) : me === null ? <SignedOut />
+        ) : me === null ? <SignedOut invited={invitation !== null} />
         : session && (
           <SessionContext value={session}>
-            <SignedIn key={session.me.id} groupId={groupId} onGroup={openGroup} onError={onError} onSuccess={clear} />
+            <SignedIn key={session.me.id} groupId={groupId} onGroup={openGroup} invited={invitation !== null} onError={onError} onSuccess={clear} />
           </SessionContext>
         )}
     </div>
   )
 }
 
-const SignedOut = () => (
+/** Signing out to use another account comes back to the front page, with the invitation still to be used. */
+const OpenInvitation = () => <a className="button" href="/invite">Open your invitation</a>
+
+const SignedOut = ({ invited }: { invited: boolean }) => (
   <main className="welcome">
     <h1>Kitchen planner</h1>
     <p className="lead">Sign in to see your kitchen.</p>
-    <div className="buttons"><a className="button primary" href="/sign-in">Sign in</a></div>
+    <div className="buttons"><a className="button primary" href="/sign-in">Sign in</a>{invited && <OpenInvitation />}</div>
     <p className="quiet">Forgotten your password? Ask the person who runs this site for a new one.</p>
   </main>
 )
 
-function NoGroup() {
+function NoGroup({ invited }: { invited: boolean }) {
   const { me, signOut } = useSession()
   return (
     <main className="welcome">
       <h1>Kitchen planner</h1>
       <p className="lead">You need an invitation. Ask someone to send you a link, then open it.</p>
       <div className="buttons">
+        {invited && <OpenInvitation />}
         {me.admin && <a className="button" href="#admin">Admin</a>}
         <button onClick={signOut}>Sign out</button>
       </div>
@@ -232,14 +232,14 @@ function NoGroup() {
   )
 }
 
-function SignedIn({ groupId, onGroup, onError, onSuccess }: {
-  groupId: string | null; onGroup: (id: string) => void; onError: OnError; onSuccess: (about: string) => void
+function SignedIn({ groupId, onGroup, invited, onError, onSuccess }: {
+  groupId: string | null; onGroup: (id: string) => void; invited: boolean; onError: OnError; onSuccess: (about: string) => void
 }) {
   const { me } = useSession()
   const page = usePage()
   const group = groupToShow(me.groups, groupId)
   const admin = page.page === 'admin' && me.admin && <AdminView onError={onError} />
-  if (!group) return admin ? <><Header page="admin" group={null} />{admin}</> : <NoGroup />
+  if (!group) return admin ? <><Header page="admin" group={null} />{admin}</> : <NoGroup invited={invited} />
   return (
     <GroupProvider group={group}>
       {/* Starts again for each group, so that one group's rooms are never asked for in another. */}
