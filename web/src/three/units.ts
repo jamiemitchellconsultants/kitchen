@@ -262,6 +262,9 @@ export function buildUnit(p: Placement, m: Materials, holes: Hole[], circles: Ci
       else b.doors([bottom, h], d, [30, Math.min(h - 30, 430)], false, m)
       break
     }
+    case 'panel':
+      b.box(all, [0, d], [0, h], look.front, 1)
+      break
     case 'drawers': {
       plinth()
       body(100)

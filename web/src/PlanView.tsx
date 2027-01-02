@@ -128,10 +128,10 @@ export function PlanView({ room, placements, selected, problems, hideWallUnits, 
             <title>{p.label}</title>
             {modelOf(p) === 'cutOut' ? <circle r={Math.min(p.width, p.depth) / 2} /> : <>
             {roundedFront(p).length ? <path d={outline(p)} /> : <rect x={-p.width / 2} y={-p.depth / 2} width={p.width} height={p.depth} />}
-            <line className="front" x1={-p.width / 2 + Math.max(20, p.frontCorners?.right ?? 0)} x2={p.width / 2 - Math.max(20, p.frontCorners?.left ?? 0)} y1={-p.depth / 2 + 25} y2={-p.depth / 2 + 25} />
+            {modelOf(p) !== 'panel' && <><line className="front" x1={-p.width / 2 + Math.max(20, p.frontCorners?.right ?? 0)} x2={p.width / 2 - Math.max(20, p.frontCorners?.left ?? 0)} y1={-p.depth / 2 + 25} y2={-p.depth / 2 + 25} />
             <text transform={`rotate(${p.rotation > 90 && p.rotation <= 270 ? 180 : 0})`} y={p.elevation >= 1000 ? 95 : 25}>
               {p.label.length * 48 > p.width ? p.label.slice(0, Math.max(3, Math.floor(p.width / 52))) + '…' : p.label}
-            </text>
+            </text></>}
             </>}
           </g>
         )

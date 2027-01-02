@@ -24,7 +24,7 @@ export type Room = {
 export type UnitKind = 'base' | 'wall' | 'tall' | 'worktop' | 'appliance'
 export type UnitModel =
   | 'doors' | 'drawers' | 'worktop' | 'sink' | 'sinkUndermount' | 'hob' | 'hobInduction' | 'hobTwoBurner' | 'hobWok' | 'hobMixed' | 'oven' | 'cooker' | 'hood' | 'hoodBox' | 'duct'
-  | 'fridgeFreezer' | 'fridgeFreezerSteel' | 'dishwasher' | 'washer' | 'boiler' | 'boilerOnView' | 'table' | 'chair' | 'cutOut'
+  | 'fridgeFreezer' | 'fridgeFreezerSteel' | 'dishwasher' | 'washer' | 'boiler' | 'boilerOnView' | 'table' | 'chair' | 'cutOut' | 'panel'
 
 /** The side a door is hinged as you face it. `both` is a pair that opens from the middle. */
 export type Hinge = 'left' | 'right' | 'both'
@@ -112,7 +112,7 @@ export function frontsOf(p: Placement, f: Finishes) {
 
 /** Units that stand on the floor and have a worktop drawn on them. */
 export const hasWorktop = (p: Placement) =>
-  p.kind === 'base' || ['oven', 'dishwasher', 'washer'].includes(modelOf(p))
+  (p.kind === 'base' && modelOf(p) !== 'panel') || ['oven', 'dishwasher', 'washer'].includes(modelOf(p))
 
 export const isHood = (model: UnitModel) => model === 'hood' || model === 'hoodBox'
 
