@@ -173,6 +173,49 @@ public class ScanTests(KitchenFactory factory) : IClassFixture<KitchenFactory>
         Assert.Equal(other, await Rows("rooms", "id", others.Room));
     }
 
+    /// <summary>All of it as the phone, the planner and the others in the group do it, each with a token of their own.</summary>
+    [Fact]
+    public async Task From_the_phone_to_the_planner_and_back()
+    {
+        var (home, strangers) = (await factory.NewHousehold(), await factory.NewHousehold());
+        var viewer = Guid.NewGuid();
+        await factory.AddMember(home.Group, viewer, GroupRole.View);
+        HttpClient With(Guid person, string scope) => KitchenFactory.Inside(home.Group, factory.Agent(person, scope));
+        var (phone, planner) = (Scanner(home), With(home.Owner, "kitchen:all"));
+
+        // The phone finds the group, and sends the room twice, because the first answer was lost.
+        var groups = (await factory.Agent(home.Owner, "kitchen:rooms").GetFromJsonAsync<JsonNode>("/api/me", Stop))!["groups"]!.AsArray();
+        Assert.Equal((home.Group, "owner"), ((Guid)Assert.Single(groups)!["id"]!, (string?)groups[0]!["role"]));
+        var id = Guid.NewGuid();
+        await Saved(HttpStatusCode.Created, AddAs(phone, id));
+        var sent = await Saved(HttpStatusCode.OK, AddAs(phone, id));
+
+        // The group sees it. Nobody else does, and no other agent can add one.
+        Same(sent, await Room(With(viewer, "kitchen:view"), id));
+        Assert.Equal(HttpStatusCode.NotFound, (await With(strangers.Owner, "kitchen:all").GetAsync($"rooms/{id}", Stop)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await AddAs(With(home.Owner, "kitchen:edit"), Guid.NewGuid())).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await AddAs(With(viewer, "kitchen:rooms"), Guid.NewGuid())).StatusCode);
+
+        // Someone works on it in the planner.
+        await Saved(HttpStatusCode.Created, planner.PostAsJsonAsync($"rooms/{id}/options", Sample("options.json")[0]!, Stop));
+        var designs = await planner.GetStringAsync($"rooms/{id}/options", Stop);
+        var changed = sent["room"]!.DeepClone();
+        changed["services"]!.AsArray().Add(new JsonObject { ["kind"] = "gas", ["x"] = 0, ["y"] = 900, ["height"] = 200 });
+        changed["openings"]![1]!["hinge"] = "right";
+        await Saved(HttpStatusCode.OK, planner.PutAsJsonAsync($"rooms/{id}", changed, Stop));
+
+        // The phone sends a correction, is asked, and updates.
+        await Asks(planner, id, () => Update(phone, id, sent["updatedAt"]));
+        var saved = await Saved(HttpStatusCode.OK, Update(phone, id, (await Room(phone, id))["updatedAt"]));
+        var expected = Updated();
+        expected["services"] = changed["services"]!.DeepClone();
+        expected["openings"]![1]!["hinge"] = "right";
+        Same(expected, saved["room"]!);
+        Same(saved, await Room(planner, id));
+        Assert.Equal(designs, await planner.GetStringAsync($"rooms/{id}/options", Stop));
+        Assert.Single((await planner.GetFromJsonAsync<JsonArray>("rooms", Stop))!);
+    }
+
     [Fact]
     public async Task A_room_changed_since_is_not_replaced()
     {
