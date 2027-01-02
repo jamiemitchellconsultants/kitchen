@@ -21,16 +21,19 @@ public static class Claims
     public const string AgentScope = "agent_scope";
 }
 
-/// <summary>Whoever is signed in, or whose agent this is. An agent has no name or email here.</summary>
-public record Visitor(Guid Person, string Name, string Email, bool Admin, AgentScope? AgentScope, DateTime? SignedInAt)
+/// <summary>
+/// Whoever is signed in, or whose agent this is. An agent has no name or email here. The scanner is an agent without an
+/// <see cref="AgentScope"/>, so ask <see cref="IsAgent"/> whether this is a person.
+/// </summary>
+public record Visitor(Guid Person, string Name, string Email, bool Admin, AgentScope? AgentScope, bool IsScanner, DateTime? SignedInAt)
 {
-    public bool IsAgent => AgentScope is not null;
+    public bool IsAgent => IsScanner || AgentScope is not null;
 
     /// <summary>Locking a design keeps it as it is, so an agent needs leave to do anything before it can change that.</summary>
-    public bool MayLock => AgentScope is null or Api.AgentScope.All;
+    public bool MayLock => !IsAgent || AgentScope is Api.AgentScope.All;
 
     /// <summary>A note that is replaced can't be had back, so an agent with less than leave to do anything only adds them.</summary>
-    public bool MayReplaceNotes => AgentScope is null or Api.AgentScope.All;
+    public bool MayReplaceNotes => !IsAgent || AgentScope is Api.AgentScope.All;
 }
 
 /// <summary>Endpoint metadata: the least that someone must be able to do in the group.</summary>
@@ -38,6 +41,9 @@ public record Needed(GroupRole Role);
 
 /// <summary>Endpoint metadata: the least that an agent must be allowed to do.</summary>
 public record NeededOfAgents(AgentScope Scope);
+
+/// <summary>Endpoint metadata: the scanner is let in.</summary>
+public record ScannerPath;
 
 /// <summary>Endpoint metadata: agents are refused.</summary>
 public record PeopleOnlyPath;
@@ -90,13 +96,20 @@ public static class Access
     public static TBuilder Agents<TBuilder>(this TBuilder builder, AgentScope scope) where TBuilder : IEndpointConventionBuilder =>
         builder.WithMetadata(new NeededOfAgents(scope));
 
+    /// <summary>
+    /// Lets in the iPhone scanner, which a path in a group refuses if it doesn't say. What other agents need stays as it
+    /// was. It does nothing outside a group.
+    /// </summary>
+    public static TBuilder Scanner<TBuilder>(this TBuilder builder) where TBuilder : IEndpointConventionBuilder =>
+        builder.WithMetadata(new ScannerPath());
+
     /// <summary>Refuses agents. In a group, whether their person is in it is checked first.</summary>
     public static TBuilder PeopleOnly<TBuilder>(this TBuilder builder) where TBuilder : IEndpointConventionBuilder
     {
         builder.WithMetadata(new PeopleOnlyPath());
         builder.Finally(endpoint =>
         {
-            if (endpoint.Metadata.OfType<NeededOfAgents>().Any())
+            if (endpoint.Metadata.Any(said => said is NeededOfAgents or ScannerPath))
                 throw new InvalidOperationException($"{endpoint.DisplayName} is for people only, and lets agents in. Remove one of them.");
             CheckFirst(endpoint, http => Task.FromResult(http.IsSignedIn() && http.Visitor().IsAgent ? NotForAgents() : null));
         });
@@ -124,10 +137,12 @@ public static class Access
     public static Visitor Visitor(this HttpContext http)
     {
         string? Claim(string type) => http.User.FindFirst(type)?.Value;
+        var scope = Claim(Claims.AgentScope);
+        var isScanner = scope == AgentScopes.Rooms;
         return new(
             Guid.Parse(Claim(Claims.Sub) ?? throw new InvalidOperationException("Nobody is signed in.")),
             Claim(Claims.Name) ?? "", Claim(Claims.Email) ?? "", Claim(Claims.Admin) == "true",
-            Claim(Claims.AgentScope) is { } scope ? AgentScopes.Named[scope] : null,
+            scope is null || isScanner ? null : AgentScopes.Named[scope], isScanner,
             Claim(Claims.SignedInAt) is { } time ? DateTime.Parse(time, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind) : null);
     }
 
@@ -159,15 +174,16 @@ public static class Access
         return http.RequestServices.GetRequiredService<AccountStore>().IsActive(visitor.Person, visitor.SignedInAt ?? DateTime.UnixEpoch);
     }
 
-    /// <summary>What a path in a group asks for. Without a scope, no agent gets in.</summary>
-    private sealed record Rule(GroupRole Role, AgentScope? Agents)
+    /// <summary>What a path in a group asks for. Without a scope, no agent gets in but the scanner, which has a word of its own.</summary>
+    private sealed record Rule(GroupRole Role, AgentScope? Agents, bool Scanner)
     {
         /// <summary>Returns null when the path doesn't say who may use it.</summary>
         public static Rule? Of(IEnumerable<object> metadata)
         {
             if (metadata.OfType<Needed>().LastOrDefault() is not { } needed) return null;
-            if (metadata.OfType<PeopleOnlyPath>().Any()) return new(needed.Role, null);
-            return new(needed.Role, metadata.OfType<NeededOfAgents>().LastOrDefault()?.Scope ?? AgentScope.All);
+            if (metadata.OfType<PeopleOnlyPath>().Any()) return new(needed.Role, null, false);
+            return new(needed.Role, metadata.OfType<NeededOfAgents>().LastOrDefault()?.Scope ?? AgentScope.All,
+                metadata.OfType<ScannerPath>().Any());
         }
     }
 
@@ -178,7 +194,7 @@ public static class Access
         var group = Guid.Parse((string)http.Request.RouteValues["group"]!);
         if (await http.RequestServices.GetRequiredService<AccountStore>().RoleOf(group, visitor.Person) is not { } role)
             return Results.NotFound();
-        if (visitor.AgentScope is { } scope && !(scope >= needed.Agents)) return NotForAgents();
+        if (visitor.IsAgent && !(visitor.IsScanner ? needed.Scanner : visitor.AgentScope >= needed.Agents)) return NotForAgents();
         if (role < needed.Role)
             return role == GroupRole.View
                 ? Results.Problem("You can look at this kitchen, but not change it.", statusCode: 403)

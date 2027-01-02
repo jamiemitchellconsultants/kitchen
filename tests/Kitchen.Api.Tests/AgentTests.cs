@@ -4,6 +4,7 @@ using System.Security.Claims;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
@@ -19,6 +20,7 @@ public class AgentTests(KitchenFactory factory) : IClassFixture<KitchenFactory>
     private const string View = "kitchen:view";
     private const string Edit = "kitchen:edit";
     private const string All = "kitchen:all";
+    private const string Rooms = "kitchen:rooms";
 
     private const string NotForAgents = "An agent can't do this. Sign in on Kitchen's page instead.";
     private const string NoLocking = "An agent can't lock or unlock a design.";
@@ -121,7 +123,123 @@ public class AgentTests(KitchenFactory factory) : IClassFixture<KitchenFactory>
     public void Every_path_in_the_list_is_there()
     {
         var there = Paths().Select(row => $"{row.Data.Item1} {row.Data.Item2["/api/groups/{group:guid}".Length..].Trim('/')}").ToHashSet();
-        Assert.All(Least.Keys, path => Assert.Contains(path, there));
+        Assert.All(Least.Keys.Concat(ForTheScanner), path => Assert.Contains(path, there));
+    }
+
+    // All that the scanner reaches in a group. What isn't here is closed to it.
+    private static readonly string[] ForTheScanner = ["GET rooms", "GET rooms/{id:guid}", "POST rooms", "PUT rooms/{id:guid}/scan"];
+
+    [Theory]
+    [MemberData(nameof(Paths), DisableDiscoveryEnumeration = true)]
+    public async Task The_scanner_reaches_rooms_only(string method, string path)
+    {
+        var home = await factory.NewHousehold();
+        var things = await Furnish(home, await Join(home.Group, GroupRole.View));
+        // Its person owns the group, so only its own limit can refuse it. Nothing is sent, so that comes before what it sent.
+        var asked = factory.Agent(home.Owner, Rooms).SendAsync(new(new(method), Fill(path, things)), Stop);
+        if (ForTheScanner.Contains($"{method} {path["/api/groups/{group:guid}".Length..].Trim('/')}"))
+        {
+            var status = (await asked).StatusCode;
+            Assert.True((int)status < 500 && status is not (HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.NotFound),
+                $"It gave {status}.");
+        }
+        else await Refused(NotForAgents, asked);
+    }
+
+    [Fact]
+    public async Task The_scanner_finds_its_groups()
+    {
+        var home = await factory.NewHousehold();
+        var me = (await factory.Agent(home.Owner, $"{Rooms} offline_access").GetFromJsonAsync<JsonObject>("/api/me", Stop))!;
+        Assert.Equal((home.Owner, false), ((Guid)me["id"]!, (bool)me["admin"]!));
+        Assert.Equal(home.Group, (Guid)Assert.Single(me["groups"]!.AsArray())!["id"]!);
+    }
+
+    [Fact]
+    public async Task The_scanner_does_no_more_than_its_person()
+    {
+        var (home, (person, _)) = (await factory.NewHousehold(), await factory.NewAdmin());
+        await factory.Run("insert into members (group_id, person_id, role) values ($1, $2, 'edit')", home.Group, person);
+        var scanner = AgentIn(home.Group, person, Rooms);
+        var room = $"rooms/{await Add(scanner, "rooms", Sample("room.json"))}";
+        Assert.Equal(HttpStatusCode.OK, await Get(scanner, room));
+
+        var forAdmins = factory.Endpoints.Where(IsForAdmins).ToList();
+        Assert.NotEmpty(forAdmins);
+        foreach (var endpoint in forAdmins)
+            foreach (var method in MethodsOf(endpoint))
+            {
+                var path = Regex.Replace(PathOf(endpoint), @"\{[^}]+\}", Guid.NewGuid().ToString());
+                Assert.Equal((path, HttpStatusCode.NotFound), (path, (await scanner.SendAsync(new(new(method), path), Stop)).StatusCode));
+            }
+
+        await factory.Run("update members set role = 'view' where person_id = $1", person);
+        await Refused(OnlyLook, scanner.PostAsJsonAsync("rooms", Sample("room.json"), Stop));
+        Assert.Equal(HttpStatusCode.OK, await Get(scanner, room));
+
+        await factory.Run("delete from members where person_id = $1", person);
+        foreach (var path in new[] { "rooms", room }) Assert.Equal(HttpStatusCode.NotFound, await Get(scanner, path));
+        Assert.Equal(HttpStatusCode.NotFound, (await scanner.PostAsJsonAsync("rooms", Sample("room.json"), Stop)).StatusCode);
+
+        await factory.Deactivate(person);
+        foreach (var path in new[] { "rooms", room, "/api/me", SignedInOnly }) Assert.Equal(HttpStatusCode.Unauthorized, await Get(scanner, path));
+    }
+
+    [Theory]
+    [InlineData("kitchen:rooms kitchen:view")]
+    [InlineData("kitchen:edit kitchen:rooms")]
+    [InlineData("openid kitchen:rooms offline_access kitchen:all")]
+    [InlineData("kitchen:rooms kitchen:unknown")]
+    public async Task A_token_for_rooms_and_something_else_is_refused(string scope)
+    {
+        var home = await factory.NewHousehold();
+        foreach (var path in new[] { "rooms", "/api/me", SignedInOnly })
+            Assert.Equal(HttpStatusCode.Unauthorized, await Get(AgentIn(home.Group, home.Owner, scope), path));
+    }
+
+    /// <summary>A token may hold its scopes as a list in place of one text.</summary>
+    private HttpClient AgentWithAList(Guid group, Guid person, params string[] scopes) => KitchenFactory.Inside(group, factory.WithToken(
+        factory.Keycloak.AccessToken(person, "", token => token["scope"] = new JsonArray([.. scopes.Select(scope => (JsonNode)scope)]))));
+
+    [Theory]
+    [InlineData(Rooms, All)]
+    [InlineData(All, Rooms)]
+    [InlineData(Rooms, View)]
+    [InlineData(View, Rooms)]
+    [InlineData("openid", $"offline_access {Edit}", Rooms)]
+    public async Task A_list_cannot_hide_that_a_token_is_for_rooms_and_something_else(params string[] scopes)
+    {
+        var home = await factory.NewHousehold();
+        foreach (var path in new[] { "rooms", "/api/me", SignedInOnly })
+            Assert.Equal(HttpStatusCode.Unauthorized, await Get(AgentWithAList(home.Group, home.Owner, scopes), path));
+    }
+
+    [Theory]
+    [InlineData($"{Rooms} {Rooms}")]
+    [InlineData("KITCHEN:ALL kitchen:rooms Kitchen:Edit")]
+    public async Task Naming_rooms_twice_or_something_in_another_case_gives_rooms_only(string scope)
+    {
+        var home = await factory.NewHousehold();
+        // Keycloak's names have one spelling, so one in another case gives nothing.
+        foreach (var scanner in new[] { AgentIn(home.Group, home.Owner, scope), AgentWithAList(home.Group, home.Owner, scope.Split(' ')) })
+        {
+            Assert.Equal(HttpStatusCode.OK, await Get(scanner, "rooms"));
+            await Refused(NotForAgents, scanner.GetAsync("products", Stop));
+        }
+    }
+
+    [Theory]
+    [InlineData(null, false, false, true)]
+    [InlineData(View, true, false, false)]
+    [InlineData(Edit, true, false, false)]
+    [InlineData(All, true, false, true)]
+    [InlineData(Rooms, true, true, false)]
+    public void Only_a_person_or_a_script_with_all_may_lock_and_replace_notes(string? scope, bool isAgent, bool isScanner, bool may)
+    {
+        List<Claim> claims = [new(Claims.Sub, Guid.NewGuid().ToString())];
+        if (scope is not null) claims.Add(new(Claims.AgentScope, scope));
+        var visitor = new DefaultHttpContext { User = new(new ClaimsIdentity(claims, "test")) }.Visitor();
+        Assert.Equal((isAgent, isScanner, may, may), (visitor.IsAgent, visitor.IsScanner, visitor.MayLock, visitor.MayReplaceNotes));
     }
 
     [Fact]
@@ -151,7 +269,7 @@ public class AgentTests(KitchenFactory factory) : IClassFixture<KitchenFactory>
         await app.StartAsync(Stop);
 
         Task<HttpResponseMessage> Ask(string scope) => app.GetTestClient().GetAsync($"/api/groups/{home.Group}/new?scope={scope}", Stop);
-        foreach (var scope in new[] { View, Edit }) await Refused(NotForAgents, Ask(scope));
+        foreach (var scope in new[] { View, Edit, Rooms }) await Refused(NotForAgents, Ask(scope));
         Assert.Equal(HttpStatusCode.OK, (await Ask(All)).StatusCode);
     }
 
@@ -400,7 +518,7 @@ public class AgentTests(KitchenFactory factory) : IClassFixture<KitchenFactory>
             foreach (var method in MethodsOf(endpoint))
             {
                 var path = Fill(PathOf(endpoint), things);
-                foreach (var scope in new[] { View, All }) await Refused(NotForAgents, factory.Agent(home.Owner, scope).SendAsync(new(new(method), path), Stop));
+                foreach (var scope in new[] { View, All, Rooms }) await Refused(NotForAgents, factory.Agent(home.Owner, scope).SendAsync(new(new(method), path), Stop));
                 // An agent of someone else isn't told that the group is here.
                 Assert.Equal(IsInAGroup(endpoint) ? HttpStatusCode.NotFound : HttpStatusCode.Forbidden,
                     (await factory.Agent(other.Owner, All).SendAsync(new(new(method), path), Stop)).StatusCode);
