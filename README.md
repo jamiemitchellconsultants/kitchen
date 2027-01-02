@@ -12,15 +12,21 @@ Scan a kitchen, then generate and compare design options for it. Several househo
 
 ## Run it
 
-You need Docker Desktop. The sample loader also needs `jq`. If you ran Kitchen before it had sign-in, start with
-[Coming from a version without sign-in](#coming-from-a-version-without-sign-in) instead.
+You need Docker Desktop. The sample loader also needs `jq`. If you ran Kitchen before it had sign-in, read
+[Coming from a version without sign-in](#coming-from-a-version-without-sign-in) first.
+
+First give `.env` two passwords. Each line adds one only if there is none yet.
 
 ```bash
-# Each of these two adds a password only if .env has none yet.
 grep -qs '^POSTGRES_PASSWORD=.' .env || echo "POSTGRES_PASSWORD=$(openssl rand -hex 16)" >> .env
 grep -qs '^KITCHEN_CLIENT_SECRET=.' .env || echo "KITCHEN_CLIENT_SECRET=$(openssl rand -hex 16)" >> .env
+```
+
+Then start Kitchen and load two made-up kitchens, each with two design options.
+
+```bash
 docker compose up --build --detach
-./scripts/load-sample.sh      # two made-up kitchens, each with two design options
+./scripts/load-sample.sh
 ```
 
 Open <http://localhost:8080> and sign in. These people are made up, and each has the password `example-kitchen`:
@@ -40,34 +46,14 @@ included. [dev/keycloak/kitchen-realm.json](dev/keycloak/kitchen-realm.json) is 
 
 ### Coming from a version without sign-in
 
-This version starts empty, beside the old one. Your rooms stay in the old one's volume, and its password stays in `.env`, so
-keep that file. Do all of this in the folder that you ran the old version from, because that is how Docker finds its data.
-
-**1. Stop the old version,** even if you don't want anything from it. It restarts by itself and would hold port 8080.
+Before you update, open the old version and choose **Export** for each room. Then stop it, because it would hold port 8080:
 
 ```bash
-git checkout 18dab04      # the last version without sign-in
-docker compose stop       # never "down --volumes", which deletes your rooms
+docker compose --project-name kitchen stop
 ```
 
-**2. To bring your rooms over,** start it again, open <http://localhost:8080>, and choose **Export** for each room. The files
-hold the rooms and their design options, but not your products or notes. Then stop it.
-
-```bash
-docker compose up --build --detach
-docker compose stop       # once you have the files
-```
-
-**3. Come back to this version.** The second line adds what is new to `.env` and changes nothing else in it.
-
-```bash
-git checkout main
-grep -qs '^KITCHEN_CLIENT_SECRET=.' .env || echo "KITCHEN_CLIENT_SECRET=$(openssl rand -hex 16)" >> .env
-docker compose up --build --detach
-./scripts/load-sample.sh
-```
-
-Sign in as `sam@example.test`, with the password `example-kitchen`, and choose **Import** for each file.
+Its data stays in its own volume, which the new version doesn't use. Update, and follow [Run it](#run-it), which keeps the
+`.env` that you have. Then sign in as Sam and choose **Import** for each file. Your products and notes don't come across.
 
 ## People and groups
 
@@ -131,7 +117,8 @@ A Markdown note can link to another by its name, such as `[The hob](hob.jpg)`.
 
 A **room** is the measured space. A **design option** is one possible layout for it. A room can have
 any number of options, and copying an option gives you a variation to change without losing the
-original. [docs/room-format.md](docs/room-format.md) defines both.
+original. [docs/room-format.md](docs/room-format.md) defines both. A group can have 50 rooms, 1,000 products and 1,000 notes,
+and each room 200 options.
 
 These paths are all under `/api/groups/{group}`. While you are signed in,
 <http://localhost:8080/openapi/v1.json> describes them, and the ones for people, invitations and admins.
@@ -166,7 +153,6 @@ The quickest way to try the API is as one of the example people:
 token=$(curl -fsS http://localhost:8081/realms/kitchen/protocol/openid-connect/token \
   --data grant_type=password --data client_id=kitchen-sample --data scope=kitchen:all \
   --data username=sam@example.test --data password=example-kitchen | jq -r .access_token)
-curl -fsS --header "Authorization: Bearer $token" http://localhost:8080/api/me | jq .groups      # the ids of Sam's groups
 group=$(curl -fsS --header "Authorization: Bearer $token" http://localhost:8080/api/me | jq -r '.groups[0].id')
 ```
 
@@ -180,10 +166,11 @@ The other two clients sign in through the browser. They use the authorization co
 You need a Mac with Xcode 16 or later, and an iPhone Pro with LiDAR running iOS 17 or later. The app can't sign in yet, so
 it can't send a scan to Kitchen. It shares a file instead, which you import.
 
-**1. Install the app.** Find your team ID under Membership at <https://developer.apple.com/account>, then:
+**1. Install the app.** Find your team ID under Membership at <https://developer.apple.com/account>, then run
+this. Git ignores the file that it makes.
 
 ```bash
-echo "DEVELOPMENT_TEAM = YOUR_TEAM_ID" > ios/Local.xcconfig   # git ignores this file
+echo "DEVELOPMENT_TEAM = YOUR_TEAM_ID" > ios/Local.xcconfig
 open ios/KitchenScanner.xcodeproj
 ```
 
@@ -210,13 +197,13 @@ ConnectionStrings__Kitchen="Host=localhost;Port=5433;Username=kitchen;Database=k
 docker stop kitchen-test-db
 ```
 
-The planner is in `web/` and needs Node 24. `npm run dev` reloads as you edit, and uses the API in Docker.
+The planner is in `web/` and needs Node 24. `npm run dev` opens it at <http://localhost:5173>, reloads as you edit, and uses the API in Docker.
 
 ```bash
 cd web
 npm ci
 npm test
-npm run dev      # http://localhost:5173
+npm run dev
 ```
 
 GitHub Actions doesn't build the iPhone app. On a Mac, `./scripts/check-ios.sh` tests the scan
