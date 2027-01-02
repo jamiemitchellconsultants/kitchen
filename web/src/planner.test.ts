@@ -194,6 +194,30 @@ describe('worktops', () => {
   })
 })
 
+describe('blanking panels', () => {
+  const panel = (over: Partial<Placement> = {}) => unit({ model: 'panel', label: 'Panel', width: 18, height: 870, ...over })
+
+  it('are as high as the units beside them', () => {
+    expect(add('Blanking panel', 300, [unit({ height: 900 })])).toMatchObject({ kind: 'base', model: 'panel', width: 300, depth: 18, height: 900, elevation: 0 })
+  })
+
+  it('have no worktop, storage or doors of their own', () => {
+    expect(needsWorktop(panel(), [])).toBe(false)
+    expect(hingeOf(panel())).toBeNull()
+    expect(figuresFor(room, [panel()])).toMatchObject({ baseStorage: 0, worktop: 0 })
+    expect(splashbackPanels(room, [panel()])).toEqual([])
+  })
+
+  it("don't set the worktop height for new units", () => {
+    expect(add('Base unit', 600, [panel({ height: 2000 }), unit({ height: 900 })]).height).toBe(900)
+  })
+
+  it('can touch units but not overlap them', () => {
+    expect(messages(room, unit(), panel({ x: 1309 }))).toEqual([])
+    expect(messages(room, unit(), panel({ x: 1290 }))).toEqual(['Panel overlaps Unit.'])
+  })
+})
+
 describe('hoods and ducts', () => {
   it('makes a box hood reach the ceiling, lined up over a hob', () => {
     const hob = { ...add('Hob', 590, [unit()]), x: 1000, y: 305 }, hood = add('Box hood', 900, [unit()])

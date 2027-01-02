@@ -17,6 +17,7 @@ export const catalogue: Item[] = [
   { name: 'Drawers', kind: 'base', model: 'drawers', widths: [600, 400, 500, 800, 1000], depth: 600, height: 870, place: 'floor' },
   { name: 'Wall unit', kind: 'wall', model: 'doors', widths: [600, 300, 400, 500, 800, 1000], depth: 350, height: 720, place: { above: 480 } },
   { name: 'Tall larder', kind: 'tall', model: 'doors', widths: [600, 300, 400, 500], depth: 600, height: 2100, place: 'floor' },
+  { name: 'Blanking panel', kind: 'base', model: 'panel', widths: [600, 300, 100], depth: 18, height: 870, place: 'floor' },
   { name: 'Worktop', kind: 'worktop', model: 'worktop', widths: [1000, 600, 1500, 2000], depth: 600, height: WORKTOP_THICKNESS, place: { above: -WORKTOP_THICKNESS } },
   { name: 'Sink', kind: 'appliance', model: 'sink', widths: [780, 480, 950], depth: 500, height: 190, place: 'inset' },
   { name: 'Undermounted sink', kind: 'appliance', model: 'sinkUndermount', widths: [900, 450, 1000], depth: 505, height: 220, place: 'inset' },
@@ -43,13 +44,13 @@ export const catalogue: Item[] = [
 
 /** The height of the finished worktop already in an option, so that new units match it. */
 export function worktopTop(placements: Placement[]): number {
-  const unit = placements.find(p => p.kind === 'base') ?? placements.find(hasWorktop)
+  const unit = placements.find(p => p.kind === 'base' && hasWorktop(p)) ?? placements.find(hasWorktop)
   return unit ? unit.elevation + unit.height + WORKTOP_THICKNESS : 910
 }
 
 export function makePlacement(item: Item, width: number, at: { x: number; y: number }, existing: Placement[], ceiling: number): Placement {
   const top = worktopTop(existing)
-  const sitsUnder = hasWorktop({ kind: item.kind, model: item.model } as Placement)
+  const sitsUnder = item.model === 'panel' || hasWorktop({ kind: item.kind, model: item.model } as Placement)
   const height = isHood(item.model) ? Math.max(300, ceiling - top - 750)
     : sitsUnder ? top - WORKTOP_THICKNESS : item.model === 'cooker' ? top : item.height
   const elevation = item.place === 'floor' ? 0

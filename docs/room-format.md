@@ -45,7 +45,7 @@ An option has a `name`, `notes`, a list of `placements` and, if you like, `finis
 | `x`, `y` | The **centre** of its footprint |
 | `elevation` | Height of its underside, 0 for anything on the floor |
 | `rotation` | From 0 up to, but not including, 360. At 0 its back faces down the page, against wall 0 of the example. |
-| `model` | Optional. What to draw it as: `doors`, `drawers`, `worktop`, `sink`, `sinkUndermount`, `hob`, `hobInduction`, `hobTwoBurner`, `hobWok`, `hobMixed`, `oven`, `cooker`, `hood`, `hoodBox`, `duct`, `fridgeFreezer`, `fridgeFreezerSteel`, `dishwasher`, `washer`, `boiler`, `boilerOnView`, `table`, `chair` or `cutOut` |
+| `model` | Optional. What to draw it as: `doors`, `drawers`, `worktop`, `sink`, `sinkUndermount`, `hob`, `hobInduction`, `hobTwoBurner`, `hobWok`, `hobMixed`, `oven`, `cooker`, `hood`, `hoodBox`, `duct`, `fridgeFreezer`, `fridgeFreezerSteel`, `dishwasher`, `washer`, `boiler`, `boilerOnView`, `table`, `chair`, `cutOut` or `panel` |
 | `hinge` | Optional, for things with doors. The side they are hinged as you face them: `left`, `right`, or `both` for a pair that opens from the middle. Without it, doors up to 650 wide are hinged on the left and wider ones are a pair. |
 | `rounding` | Optional, for `cutOut`. The radius where the worktop's straight edges turn into the hole. Without it, they meet at a point. |
 | `frontCorners` | Optional, for a `worktop`. The radius of its front corners as you face it: `left`, `right` or both. A corner without one is square. |
@@ -62,6 +62,7 @@ and `hobWok` are narrow gas modules to put side by side, and `hobMixed` has one 
 `hood` has a sloping canopy and `hoodBox` a flat one. `duct` is a round pipe that runs along its width.
 `boiler` is in a cupboard, and `boilerOnView` is the boiler itself, with its flue and pipes.
 `cutOut` is a round hole through the worktops it is over, as wide as the placement. Where it hangs over an edge, it takes a bite out of it.
+`panel` is a plain board that closes a gap, in the same finish as the doors. It has no plinth, and no worktop of its own.
 
 `finishes` has these fields. The first five rows are required if it is there, and the rest are optional:
 
