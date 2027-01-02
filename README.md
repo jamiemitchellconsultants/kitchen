@@ -223,7 +223,21 @@ npm run dev
 ```
 
 GitHub Actions doesn't build the iPhone app. On a Mac, `./scripts/check-ios.sh` tests the scan
-conversion and compiles the app.
+conversion and the upload script, compiles the app, and checks that it has what Apple needs.
+
+## Put the scanner on TestFlight
+
+TestFlight gives the app to people without a cable. Each build works for 90 days. You need a place in the Apple Developer
+Program, the app's ID and the app itself in App Store Connect, and a group of testers there. In Xcode's settings, sign in
+under Accounts. `ios/Local.xcconfig` needs the three settings above, with addresses that answer over https. Then, on a clean
+and up-to-date `main`:
+
+```bash
+./scripts/testflight.sh
+```
+
+It runs `check-ios.sh`, builds, signs and uploads, and then says what is left to press. `--dry-run` signs the app too, but
+uploads nothing and changes nothing at Apple. It works on any branch, once Xcode has the certificate and the profile.
 
 ## This repository is public
 

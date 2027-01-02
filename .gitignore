@@ -13,6 +13,8 @@ TestResults/
 DerivedData/
 xcuserdata/
 Local.xcconfig
+*.xcarchive/
+*.ipa
 
 # Secrets and local settings
 .env
