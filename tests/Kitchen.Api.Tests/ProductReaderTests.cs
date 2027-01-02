@@ -1,5 +1,7 @@
 using System.Net;
+using System.Reflection;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace Kitchen.Api.Tests;
 
@@ -89,6 +91,115 @@ public class ProductReaderTests
             <table><tr><td>Height</td><td>875 mm</td></tr><tr><th>Depth:</th><td>570&nbsp;mm</td></tr></table>
             """);
         Assert.Equal(new ProductDetails("Plain white base unit - 600mm", 123m, 600, 570, 875, null, "https://shop.example/p/1"), p);
+    }
+
+    private static string Times(string text, int count) => new StringBuilder(text.Length * count).Insert(0, text, count).ToString();
+
+    /// <summary>The reading goes on a thread of its own, so that one that never ends fails the test.</summary>
+    private static async Task<ProductDetails> Soon(Func<ProductDetails> read) =>
+        await Task.Run(read, TestContext.Current.CancellationToken).WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+    [Theory]
+    [InlineData("<div>", 100_000)]
+    [InlineData("<span>", 100_000)]
+    [InlineData("<b>", 100_000)]
+    [InlineData("<table><tr><td>", 100_000)]
+    [InlineData("<svg><g>", 100_000)]
+    [InlineData("<p>x", 200_000)]
+    [InlineData("x<br>", 200_000)]
+    [InlineData("<!---->", 400_000)]
+    public async Task Gives_up_on_a_page_that_no_shop_would_make(string part, int times)
+    {
+        var html = Times(part, times);
+        var e = await Assert.ThrowsAsync<PageException>(() => Soon(() => Read(html)));
+        Assert.Contains("couldn't be read", e.Message);
+    }
+
+    [Fact]
+    public async Task Reads_a_large_page_with_a_lot_left_open()
+    {
+        // A browser opens each of these again in every paragraph that follows.
+        var open = string.Concat(Enumerable.Range(0, 400).Select(i => $"<font name=a{i}>"));
+        var p = await Soon(() => Read($"<p>{open}{Times("<p>x", 10_000)}<p>Width: 60 cm"));
+        Assert.Equal(600, p.Width);
+    }
+
+    [Fact]
+    public async Task Reads_a_page_as_deep_as_a_browser_allows() =>
+        Assert.Equal(600, (await Soon(() => Read($"{Times("<div>", 400)}Width: 60 cm"))).Width);
+
+    [Fact]
+    public async Task Reads_a_tag_with_a_great_many_attributes()
+    {
+        var many = string.Concat(Enumerable.Range(0, 100_000).Select(i => $" a{i}"));
+        Assert.Equal(600, (await Soon(() => Read($"<div{many}>Width: 60 cm</div>"))).Width);
+    }
+
+    [Theory]
+    [InlineData(" ")]
+    [InlineData("\n")]
+    [InlineData(" \n")]
+    [InlineData("\t\u00a0")]
+    [InlineData("1")]
+    [InlineData(".")]
+    [InlineData(",")]
+    [InlineData("£")]
+    [InlineData("£\n")]
+    [InlineData("£1")]
+    [InlineData("£1,111")]
+    [InlineData("1,")]
+    [InlineData("1.")]
+    [InlineData("-")]
+    [InlineData("•\n")]
+    [InlineData("• ")]
+    [InlineData("price\n")]
+    [InlineData("H1 x ")]
+    [InlineData("1H x ")]
+    [InlineData("H1xH1xH1 ")]
+    [InlineData("width1\n")]
+    [InlineData("width(((((((((((((((((((((((((((((((a\nwidth1\n")]
+    public async Task Reads_long_runs_of_the_same_thing_quickly(string part)
+    {
+        var text = Times(part, 500_000 / part.Length);
+        await Soon(() => ProductReader.ReadText(text));
+        await Soon(() => ProductReader.ReadText($"x{text[1..]}x"));
+        // The end is still reached.
+        if (string.IsNullOrWhiteSpace(part)) Assert.Equal(600, (await Soon(() => ProductReader.ReadText($"{text}Width:{text}60 cm"))).Width);
+    }
+
+    [Theory]
+    [InlineData("1.")]
+    [InlineData("H1.")]
+    [InlineData("£1.")]
+    [InlineData("width 1.")]
+    public async Task Reads_a_very_long_number_quickly(string start) =>
+        await Soon(() => ProductReader.ReadText(start + Times("1", 400_000)));
+
+    [Fact]
+    public void Every_pattern_stops_in_time()
+    {
+        var patterns = typeof(ProductReader).GetMethods(BindingFlags.Static | BindingFlags.NonPublic)
+            .Where(m => m.ReturnType == typeof(Regex)).Select(m => (Regex)m.Invoke(null, null)!).ToList();
+        Assert.NotEmpty(patterns);
+        Assert.All(patterns, p => Assert.InRange(p.MatchTimeout, TimeSpan.FromMilliseconds(1), TimeSpan.FromSeconds(1)));
+    }
+
+    [Fact]
+    public void A_pattern_that_runs_out_of_time_says_that_it_could_not_be_read() =>
+        Assert.Contains("couldn't be read",
+            Assert.Throws<PageException>(() => ProductReader.InTime(() => throw new RegexMatchTimeoutException())).Message);
+
+    [Fact]
+    public void Ignores_digits_of_other_alphabets() => Assert.Equal((null, null, null), Size("H\u0661 x W\u0662 x D\u0663"));
+
+    [Fact]
+    public void Skips_data_with_broken_letters_in_it()
+    {
+        var p = Read("""
+            <script type="application/ld+json">{"@type":"Product","name":"\ud800"}</script>
+            <h1>Oven</h1>
+            """);
+        Assert.Equal("Oven", p.Name);
     }
 
     private sealed class Shop(HttpStatusCode status, string type) : HttpMessageHandler

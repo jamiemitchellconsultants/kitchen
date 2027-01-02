@@ -64,11 +64,13 @@ public static class Plans
         // Reads what it can and saves nothing, so that you can check it first.
         products.MapPost("/read", async (ReadRequest request, PageFetcher pages, CancellationToken cancel) =>
         {
-            if (request.Text is { Length: > 0 and <= 500_000 } text) return Results.Ok(ProductReader.ReadText(text));
-            if (!Validation.IsWebAddress(request.Url))
-                return Results.Problem("Paste a link that starts with https://.", statusCode: 400);
             try
             {
+                if (request.Text is { Length: > ProductReader.MaxText })
+                    return Results.Problem("That's too much text. Copy only the part about the product.", statusCode: 400);
+                if (request.Text is { Length: > 0 } text) return Results.Ok(ProductReader.ReadText(text));
+                if (!Validation.IsWebAddress(request.Url))
+                    return Results.Problem("Paste a link that starts with https://.", statusCode: 400);
                 var (html, address) = await pages.Fetch(new Uri(request.Url!), cancel);
                 return Results.Ok(ProductReader.ReadPage(html, address));
             }
