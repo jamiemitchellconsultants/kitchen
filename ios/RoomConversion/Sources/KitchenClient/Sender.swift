@@ -177,7 +177,7 @@ public enum Account: Equatable, Sendable {
             guard try await session.isSignedIn else { throw KitchenError.signedOut }
             if before == signIn, account == .signedOut { account = .signedIn(name: nil, groups: nil) }
             let me = try await api.me()
-            if before == signIn { account = .signedIn(name: me.name, groups: me.groups) }
+            if before == signIn { account = .signedIn(name: [me.name, me.email].first { !$0.isEmpty }, groups: me.groups) }
             return me
         } catch KitchenError.signedOut {
             guard before == signIn else { throw KitchenError.signedOut }

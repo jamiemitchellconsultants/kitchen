@@ -13,10 +13,12 @@ actor MadeUpKitchen: Web {
     private var hasEnded = false
     private var most = 50
     private var saves = 0
+    private var person = (name: "Jo Smith", email: "jo@example.test")
 
     init(groups: [Membership]) { self.groups = groups }
 
     func now(in groups: [Membership]) { self.groups = groups }
+    func now(name: String, email: String) { person = (name, email) }
     func now(line: Line) { self.line = line }
     func now(most: Int) { self.most = most }
     /// As after a new password: no token is good any more.
@@ -53,7 +55,7 @@ actor MadeUpKitchen: Web {
 
         let url = request.url!, parts = url.pathComponents
         if url.path() == "/api/me" {
-            return (200, try JSONEncoder().encode(Me(id: UUID(), name: "Jo Smith", email: "jo@example.test", groups: groups)))
+            return (200, try JSONEncoder().encode(Me(id: UUID(), name: person.name, email: person.email, groups: groups)))
         }
         guard let group = groups.first(where: { $0.id.uuidString == parts[3] }) else { return (404, Data()) }
         if request.httpMethod == "GET" { return stored(UUID(uuidString: parts[5])!, in: group) }

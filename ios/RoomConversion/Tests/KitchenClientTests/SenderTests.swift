@@ -495,6 +495,15 @@ private func aSignInThatGoesWrongSaysSo(_ what: Phone.SignIn) async {
     #expect(try phone.shelf.read() == nil)
 }
 
+/// Kitchen knows no name for someone who hasn't signed in on its page yet.
+@MainActor @Test(arguments: [("", "jo@example.test", "jo@example.test"), ("", "", nil)] as [(String, String, String?)])
+func someoneWithoutANameIsShownByTheirAddress(_ name: String, _ email: String, _ shown: String?) async {
+    let phone = Phone(in: [])
+    await phone.kitchen.now(name: name, email: email)
+    await phone.sender.refresh()
+    #expect(phone.sender.account == .signedIn(name: shown, groups: []))
+}
+
 @MainActor @Test func startingOfflineSaysNothingAndStaysSignedIn() async {
     let phone = Phone()
     await phone.kitchen.now(line: .down)
