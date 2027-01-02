@@ -62,10 +62,23 @@ notes. Each of them can **view**, can **edit**, or is the **owner**, who also de
 
 - **People** invites someone to your group, to view or to edit. You get a link to send them. It works once, for 7 days.
 - **Admin** is for whoever runs the site. It invites a household, who then name a group of their own. It also
-  deactivates people and gives them new passwords.
+  deactivates people and gives them new passwords. Someone deactivated who owns no group can be deleted: their login, name
+  and address go, and what they made stays with the group.
 
 Whoever opens a link creates an account, or signs in with the one they have. An account without an invitation opens
 nothing, and is deleted after a day.
+
+### What the site says about itself
+
+Anyone can open `/privacy`, which says what is kept, who can see it and how to have it deleted. These settings of the API fill
+it in. All of them are optional, and anyone can read them at `/api/site`.
+
+| Setting | What it is |
+| --- | --- |
+| `Site__Operator` | Who runs the site |
+| `Site__Contact` | Where to write to them, such as an email address |
+| `Site__Backups` | How long backups are kept, such as `6 months` |
+| `Site__ScannerLink` | Where to get the iPhone app, starting with `https://`. Without it, the planner doesn't offer the app |
 
 ## Plan a kitchen
 
@@ -79,11 +92,13 @@ Open <http://localhost:8080>. Choose a room, then an option.
 - **Copy option** gives you a variation to change. **Compare with** shows two options side by side, with
   the same camera and their storage and worktop figures.
 - **Lock** protects an option, such as your kitchen as it is now. You can still look at it, compare it and copy it.
-- The list on the right says when something overlaps, doesn't fit, or blocks a door or window.
+- The list on the right says when something overlaps, doesn't fit, blocks a door or window, or stands just clear of its wall.
 - **Export** saves a room and all its options as a `.kitchen.json` file, and **Import** loads one. Git
   ignores these files, because they hold real measurements.
 
 Changes save themselves.
+
+To link to one room, use `/#room/{group}/{room}` with their ids. It opens for anyone who can see the room, once they sign in.
 
 ### Use real products
 
@@ -126,9 +141,9 @@ These paths are all under `/api/groups/{group}`. While you are signed in,
 | Request | Does |
 | --- | --- |
 | `GET`, `POST /rooms` | List or add rooms |
-| `POST /rooms?id={id}` | Add a room under an id of your own. Sending it again gives back the one that is there |
+| `POST /rooms?id={id}` | Add a room under an id of your own. Sending it again gives back the one that is there. With anything else in it, or if the id is in use elsewhere, you get a 409 |
 | `GET`, `PUT`, `DELETE /rooms/{id}` | Read, correct or delete a room and its options |
-| `PUT /rooms/{id}/scan` | Update a room from a corrected scan. Its services, door hinges and options stay. Send the `updatedAt` that you last saw as `seen`: if the room has changed since, nothing is saved and you get a 409, unless the scan would leave the room as it is |
+| `PUT /rooms/{id}/scan` | Update a room from a corrected scan. Its services and options stay, and so does the hinge of a door that is still on the same wall and overlaps where it was. Send the `updatedAt` that you last saw as `seen`. If the room has changed since, nothing is saved and you get a 409 with the `code` `changed` and the time as `changedAt`, unless the scan would leave the room as it is |
 | `GET`, `POST /rooms/{id}/options` | List or add options for a room |
 | `GET`, `PUT`, `DELETE /options/{id}` | Read, change or delete an option |
 | `POST /options/{id}/copy` | Copy an option under a new name |

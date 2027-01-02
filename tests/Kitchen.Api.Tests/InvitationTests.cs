@@ -483,6 +483,33 @@ public class InvitationTests(KitchenFactory factory) : IClassFixture<KitchenFact
     }
 
     [Fact]
+    public async Task A_link_keeps_its_label_only_while_it_is_open()
+    {
+        var home = await factory.NewHousehold();
+        var (_, admin) = await factory.NewAdmin();
+        var editor = Guid.NewGuid();
+        await factory.AddMember(home.Group, editor, GroupRole.Edit);
+        async Task<List<string>> Labels() => await factory.Read<string>("select label from invitations where group_id = $1 and label <> '' order by label", home.Group);
+
+        var (used, cancelled) = (await Invite(home.Client, "view", "Used"), await Invite(home.Client, "view", "Cancelled"));
+        await Invite(home.Client, "view", "Open");
+        await Invite(KitchenFactory.Inside(home.Group, factory.As(editor)), "view", "Their own");
+        Assert.Equal(["Cancelled", "Open", "Their own", "Used"], await Labels());
+
+        await Accepted(factory.As(Guid.NewGuid()), (string)used["token"]!);
+        Assert.Equal(["Cancelled", "Open", "Their own"], await Labels());
+        (await home.Client.DeleteAsync($"invitations/{cancelled["id"]}", Stop)).EnsureSuccessStatusCode();
+        Assert.Equal(["Open", "Their own"], await Labels());
+        // Theirs are cancelled when they can no longer invite.
+        (await home.Client.DeleteAsync($"members/{editor}", Stop)).EnsureSuccessStatusCode();
+        Assert.Equal(["Open"], await Labels());
+
+        var start = await Invite(admin, label: "The Joneses");
+        await Accepted(factory.As(Guid.NewGuid()), (string)start["token"]!, "Jones family");
+        Assert.Equal([""], await factory.Read<string>("select label from invitations where id = $1", (Guid)start["id"]!));
+    }
+
+    [Fact]
     public async Task Cancelling_a_used_link_says_that_it_was_used()
     {
         var home = await factory.NewHousehold();

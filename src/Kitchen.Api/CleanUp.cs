@@ -2,10 +2,10 @@ namespace Kitchen.Api;
 
 /// <summary>
 /// Deletes the Keycloak accounts of people who registered without an invitation. Anyone in Kitchen's database accepted
-/// one, or is an admin, and is never deleted.
+/// one, or is an admin, and is never deleted. It also empties the labels of links that have expired.
 /// </summary>
 public sealed class CleanUp(
-    IKeycloak keycloak, AccountStore accounts, TimeProvider clock, IConfiguration settings, ILogger<CleanUp> log) : BackgroundService
+    IKeycloak keycloak, AccountStore accounts, InvitationStore invitations, TimeProvider clock, IConfiguration settings, ILogger<CleanUp> log) : BackgroundService
 {
     private readonly PeriodicTimer timer = new(settings.GetValue<TimeSpan?>("CleanUp:Every") ?? TimeSpan.FromHours(1), clock);
 
@@ -29,6 +29,16 @@ public sealed class CleanUp(
 
     internal async Task Run(CancellationToken stop)
     {
+        // First, because it needs nothing of Keycloak.
+        try
+        {
+            await invitations.ForgetLabels();
+        }
+        catch (Exception e)
+        {
+            log.LogWarning("The labels of links that don't work any more could not be emptied: {Why}", e.Message);
+        }
+
         List<KeycloakAccount> uninvited;
         try
         {

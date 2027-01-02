@@ -5,9 +5,9 @@ import { accountApi, adminApi, kitchenApi, ServerError, SignedOutError, SomeoneE
 import { readKitchenFile } from './kitchenFile'
 import type { DesignOption } from './model'
 import { addressOf, type Note } from './notes'
-import { failedSignIn, isInvitePage, pageInAddress, tokenInAddress } from './pages'
-import { lastHere, megabytes, outcome, people, standing, untilDay } from './people'
-import { canEdit, groupToShow, inviteLink, inviteNext, inviteStep, mayStillWork, openInvitation, signedInScreen } from './session'
+import { contactLink, failedSignIn, isInvitePage, isPrivacyPage, pageInAddress, roomInAddress, signInAddress, tokenInAddress } from './pages'
+import { beforeDeleting, lastHere, megabytes, outcome, people, standing, untilDay } from './people'
+import { canEdit, canOpenRoom, groupToShow, inviteLink, inviteNext, inviteStep, mayStillWork, openInvitation, signedInScreen } from './session'
 
 const server = vi.fn<typeof fetch>()
 const asked = () => server.mock.calls.map(([address, how]) => `${how?.method} ${address}`)
@@ -259,6 +259,13 @@ describe('people and admin', () => {
     expect(server.mock.calls[2][1]?.body).toBe('{"person":"sam"}')
   })
 
+  it('deletes someone, and asks first', async () => {
+    server.mockImplementation(async () => answer(204))
+    await adminApi('jo').deletePerson('al')
+    expect(asked()).toEqual(['DELETE /api/admin/people/al'])
+    expect(beforeDeleting('Jo Smith')).toBe("Delete Jo Smith's login, name and address? What they made stays with their group. You can't undo this.")
+  })
+
   it('says when someone was last here', () => {
     const now = new Date(2027, 0, 2, 9)
     const on = (...[y, m, d, h]: [number, number, number, number]) => lastHere(new Date(y, m, d, h).toISOString(), now)
@@ -336,4 +343,70 @@ it('finds each page in the address', () => {
     { page: 'planner' }, { page: 'planner' }, { page: 'notes', note: null }, { page: 'notes', note: null }, { page: 'notes', note: 'hob.jpg' },
     { page: 'people' }, { page: 'admin' }, { page: 'planner' },
   ])
+})
+
+it('finds the privacy page', () => {
+  expect(['/privacy', '/privacy/', '/Privacy', '/', '/invite', '/privacy/more', '/privacy-policy'].map(isPrivacyPage)).toEqual([true, true, true, false, false, false, false])
+})
+
+it('links to an email or web address to write to, and to nothing else', () => {
+  expect(['help@example.test', 'https://example.test/help', 'Jo, next door', 'javascript:alert(1)', 'jo@example.test?bcc=al@example.test'].map(contactLink))
+    .toEqual(['mailto:help@example.test', 'https://example.test/help', null, null, null])
+})
+
+describe('a room in the address', () => {
+  const [g, r] = ['0198a1b2-0000-7000-8000-00000000000a', '0198a1b2-0000-7000-8000-00000000000b']
+  const jo = (...groups: string[]): Me =>
+    ({ id: 'jo', name: 'Jo', email: '', admin: false, groups: groups.map(id => ({ id, name: id, role: 'view' })) })
+
+  it('is found, however its ids are written', () => {
+    expect(roomInAddress(`#room/${g}/${r}`)).toEqual({ groupId: g, roomId: r })
+    expect(roomInAddress(`#room/${g.toUpperCase()}/${r.toUpperCase()}`)).toEqual({ groupId: g, roomId: r })
+  })
+
+  it.each(['', '#', '#room', '#rooms', `#rooms/${g}/${r}`, `#notes/${g}/${r}`])('is not asked for in %s', hash => {
+    expect([roomInAddress(hash), signInAddress(hash)]).toEqual([null, '/sign-in'])
+  })
+
+  it.each(['#room/', '#room/x', `#room/${g}`, `#room/${g}/`, `#room/${g}/${r}/more`, `#room/../${r}`, '#ROOM/%00'])('is asked for in %s, and is no room', async hash => {
+    const room = roomInAddress(hash)!
+    expect(room).toEqual({ groupId: '', roomId: '' })
+    expect(await canOpenRoom(jo(g), room)).toBe(false)
+    expect(server).not.toHaveBeenCalled()
+    // What can't be read isn't sent along, only that a room was asked for.
+    expect(signInAddress(hash)).toBe('/sign-in?returnUrl=%2F%23room%2F')
+  })
+
+  it('belongs to the planner, and is still asked for after signing in', () => {
+    expect(pageInAddress(`#room/${g}/${r}`)).toEqual({ page: 'planner' })
+    expect(signInAddress(`#room/${g}/${r}`)).toBe(`/sign-in?returnUrl=%2F%23room%2F${g}%2F${r}`)
+  })
+
+  it('opens only if it is there, in a group of theirs', async () => {
+    server.mockImplementation(async () => answer(200, [{ id: r, updatedAt: '', room }]))
+    expect(await canOpenRoom(jo('g1', g), { groupId: g, roomId: r })).toBe(true)
+    expect(asked()).toEqual([`GET /api/groups/${g}/rooms`])
+    expect(await canOpenRoom(jo(g), { groupId: g, roomId: g })).toBe(false)
+    // Nothing is asked about someone else's group.
+    server.mockClear()
+    expect(await canOpenRoom(jo('g1'), { groupId: g, roomId: r })).toBe(false)
+    expect(await canOpenRoom(jo(), { groupId: g, roomId: r })).toBe(false)
+    expect(server).not.toHaveBeenCalled()
+  })
+
+  it('is not there either if they have just been removed, but may be if the server is away', async () => {
+    server.mockImplementation(async () => answer(404))
+    expect(await canOpenRoom(jo(g), { groupId: g, roomId: r })).toBe(false)
+    for (const status of [401, 500]) {
+      server.mockImplementation(async () => answer(status))
+      await expect(canOpenRoom(jo(g), { groupId: g, roomId: r })).rejects.toThrow()
+    }
+  })
+})
+
+it('asks what the site says about itself for nobody in particular', async () => {
+  server.mockImplementation(async () => answer(200, { operator: 'Jo Smith' }))
+  expect(await accountApi.site()).toEqual({ operator: 'Jo Smith' })
+  expect(asked()).toEqual(['GET /api/site'])
+  expect(server.mock.calls[0][1]?.headers).not.toHaveProperty('X-Kitchen-Person')
 })

@@ -2,7 +2,18 @@ import { useRef, useState, type FormEvent } from 'react'
 import { ServerError, type Member, type Role } from './api'
 import { Invitations, ShowMore } from './Invitations'
 import { roleNames } from './people'
-import { useGroup, useList, useMoveFocus, useSession, type OnError } from './session'
+import { useGroup, useList, useMoveFocus, useSession, useSite, type OnError } from './session'
+
+/** Where to get the iPhone app, if the site has somewhere. */
+export function GetScanner() {
+  const link = useSite()?.scannerLink
+  return link && (
+    <div className="scanner">
+      <a className="button" href={link} target="_blank" rel="noreferrer">Get the iPhone scanner</a>
+      <span className="quiet">You need an iPhone Pro.</span>
+    </div>
+  )
+}
 
 /** Who is in the group and what they can do, and links for others to join it. */
 export function PeopleView({ onError }: { onError: OnError }) {
@@ -139,6 +150,7 @@ export function PeopleView({ onError }: { onError: OnError }) {
       </section>
 
       {canEdit && <Invitations key={groupId} api={api} title="Invite someone" example="Kitchen fitter" asksRole reloads={changes} onError={onError} />}
+      {canEdit && <GetScanner />}
 
       <section>
         {!owns ? <button className="danger" onClick={leave}>Leave this group</button>

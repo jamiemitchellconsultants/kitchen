@@ -29,7 +29,7 @@ public sealed class Store(NpgsqlDataSource db, JsonSerializerOptions json)
 
     /// <summary>Saves nothing when there is no such group.</summary>
     public Task<Added<StoredRoom>> AddRoom(Guid group, Room room) =>
-        Add(MaxRooms, "select id from groups where id = $1 for no key update", "select count(*) from rooms where group_id = $1", [Id(group)],
+        Add(MaxRooms, LockGroup, CountRooms, [Id(group)],
             "insert into rooms (group_id, id, document) values ($1, $2, $3) returning id, updated_at, document",
             ReadRoom, Id(group), Id(Guid.CreateVersion7()), Document(room));
 
@@ -43,8 +43,7 @@ public sealed class Store(NpgsqlDataSource db, JsonSerializerOptions json)
         await using var connection = await db.OpenConnectionAsync();
         await using var transaction = await connection.BeginTransactionAsync();
         // The same turns as in Add, so the two can't get past the limit together.
-        await using (var turn = Command(connection, "select id from groups where id = $1 for no key update", Id(group)))
-            if (await turn.ExecuteScalarAsync() is null) return new(Addition.NoPlace);
+        if (!await TakeTurn(connection, LockGroup, Id(group))) return new(Addition.NoPlace);
         // Before the count, so that a full group can send a room again. It waits for anyone who is just using the id.
         if (await First(connection, """
             insert into rooms (group_id, id, document) values ($1, $2, $3) on conflict (id) do nothing
@@ -54,11 +53,13 @@ public sealed class Store(NpgsqlDataSource db, JsonSerializerOptions json)
             var same = await First(connection, SameRoom, ReadRoom, Id(group), Id(id), Document(room));
             return same is null ? new(Addition.Taken) : new(Addition.AlreadyThere, same);
         }
-        await using (var there = Command(connection, "select count(*) from rooms where group_id = $1", Id(group)))
-            if ((long)(await there.ExecuteScalarAsync())! > MaxRooms) return new(Addition.TooMany);
+        if (await Count(connection, CountRooms, Id(group)) > MaxRooms) return new(Addition.TooMany);
         await transaction.CommitAsync();
         return new(Addition.Done, saved);
     }
+
+    private const string LockGroup = "select id from groups where id = $1 for no key update";
+    private const string CountRooms = "select count(*) from rooms where group_id = $1";
 
     public Task<StoredRoom?> ReplaceRoom(Guid group, Guid id, Room room) => One(SaveRoom, ReadRoom, Id(group), Id(id), Document(room));
 
@@ -75,6 +76,8 @@ public sealed class Store(NpgsqlDataSource db, JsonSerializerOptions json)
             ReadRoom, Id(group), Id(id)) is not { } kept) return null;
         var merged = Scans.Merge(kept.Room, scan);
         if (await First(connection, SameRoom, ReadRoom, Id(group), Id(id), Document(merged)) is { } same) return new(Saved: same);
+        // The scan was checked alone, and this is the scan with what is kept.
+        if (Validation.Check(merged) is { Count: > 0 } errors) return new(Errors: errors);
         if (scan.Seen?.ToUniversalTime() != kept.UpdatedAt) return new(ChangedAt: kept.UpdatedAt);
         var saved = await First(connection, SaveRoom, ReadRoom, Id(group), Id(id), Document(merged));
         await transaction.CommitAsync();
@@ -139,7 +142,7 @@ public sealed class Store(NpgsqlDataSource db, JsonSerializerOptions json)
 
     /// <summary>Saves nothing when there is no such group.</summary>
     public Task<Added<StoredProduct>> AddProduct(Guid group, Product product) =>
-        Add(MaxProducts, "select id from groups where id = $1 for no key update", "select count(*) from products where group_id = $1", [Id(group)],
+        Add(MaxProducts, LockGroup, "select count(*) from products where group_id = $1", [Id(group)],
             "insert into products (group_id, id, document) values ($1, $2, $3) returning id, updated_at, document",
             ReadProduct, Id(group), Id(Guid.CreateVersion7()), Document(product));
 
@@ -191,8 +194,7 @@ public sealed class Store(NpgsqlDataSource db, JsonSerializerOptions json)
         await using var connection = await db.OpenConnectionAsync();
         await using var transaction = await connection.BeginTransactionAsync();
         // Notes sent together take turns, so that they can't each find room for only one. Designs can still be saved.
-        await using var turn = Command(connection, "select id from groups where id = $1 for no key update", Id(group));
-        if (await turn.ExecuteScalarAsync() is null) return new(Addition.NoPlace);
+        if (!await TakeTurn(connection, LockGroup, Id(group))) return new(Addition.NoPlace);
 
         await using (var others = Command(connection, """
             select count(*) filter (where name <> $2), coalesce(sum(length(content)) filter (where name <> $2), 0)::bigint,
@@ -239,10 +241,8 @@ public sealed class Store(NpgsqlDataSource db, JsonSerializerOptions json)
     {
         await using var connection = await db.OpenConnectionAsync();
         await using var transaction = await connection.BeginTransactionAsync();
-        await using (var turn = Command(connection, lockPlace, place))
-            if (await turn.ExecuteScalarAsync() is null) return new(Addition.NoPlace);
-        await using (var there = Command(connection, count, [.. place.Select(p => p.Clone())]))
-            if ((long)(await there.ExecuteScalarAsync())! >= most) return new(Addition.TooMany);
+        if (!await TakeTurn(connection, lockPlace, place)) return new(Addition.NoPlace);
+        if (await Count(connection, count, [.. place.Select(p => p.Clone())]) >= most) return new(Addition.TooMany);
         T saved;
         await using (var add = Command(connection, insert, values))
         await using (var reader = await add.ExecuteReaderAsync())
@@ -252,6 +252,19 @@ public sealed class Store(NpgsqlDataSource db, JsonSerializerOptions json)
         }
         await transaction.CommitAsync();
         return new(Addition.Done, saved);
+    }
+
+    /// <summary>Locks what something is added to, until the transaction ends. Returns false when it isn't there.</summary>
+    private static async Task<bool> TakeTurn(NpgsqlConnection connection, string lockPlace, params NpgsqlParameter[] place)
+    {
+        await using var turn = Command(connection, lockPlace, place);
+        return await turn.ExecuteScalarAsync() is not null;
+    }
+
+    private static async Task<long> Count(NpgsqlConnection connection, string count, params NpgsqlParameter[] place)
+    {
+        await using var there = Command(connection, count, place);
+        return (long)(await there.ExecuteScalarAsync())!;
     }
 
     private async Task<List<T>> Query<T>(string sql, Func<NpgsqlDataReader, T> read, params NpgsqlParameter[] parameters)
@@ -321,6 +334,7 @@ public enum Addition { Done, NoPlace, TooMany, TooBig, Taken, AlreadyThere }
 public record Added<T>(Addition Result, T? Saved = null) where T : class;
 
 /// <summary>
-/// What came of updating a room from a scan: the room as it is now, or, if it had changed and nothing was saved, when.
+/// What came of updating a room from a scan: the room as it is now, or why nothing was saved. That is when it had changed,
+/// or what would be wrong with it.
 /// </summary>
-public record Rescanned(StoredRoom? Saved = null, DateTime? ChangedAt = null);
+public record Rescanned(StoredRoom? Saved = null, DateTime? ChangedAt = null, Dictionary<string, string[]>? Errors = null);

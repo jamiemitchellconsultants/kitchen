@@ -82,7 +82,7 @@ public partial class AccessTests(KitchenFactory factory) : IClassFixture<Kitchen
     [Fact]
     public async Task Every_path_says_who_may_use_it()
     {
-        string[] open = ["/health", "/sign-in", "/sign-out", "/api/invitations/look"];
+        string[] open = ["/health", "/sign-in", "/sign-out", "/api/invitations/look", "/api/site"];
         var endpoints = factory.Endpoints.ToList();
         Assert.Contains(endpoints, IsInAGroup);
         Assert.Contains(endpoints, IsForAdmins);

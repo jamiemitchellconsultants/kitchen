@@ -101,4 +101,5 @@ and can import it again. Git ignores these files, because they describe a real h
 
 It refuses rooms whose walls cross, openings that overlap or don't fit their wall, and any missing,
 misspelt or out-of-range field. It accepts options that don't fit, so that you can save work in progress. The
-planner warns about those: units that overlap, leave the room, hit the ceiling, or block a door or window.
+planner warns about those: units that overlap, leave the room, stand just clear of their wall, hit the ceiling, or block a
+door or window. It also warns about a service outside the room, as after a wall was corrected.

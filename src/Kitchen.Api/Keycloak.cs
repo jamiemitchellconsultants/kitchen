@@ -24,6 +24,7 @@ public interface IKeycloak
     Task<bool> IsAdmin(Guid person);
     /// <summary>False once the account has been deleted.</summary>
     Task<bool> Exists(Guid person);
+    /// <summary>An account that is gone already counts as deleted.</summary>
     Task Delete(Guid person);
 }
 
@@ -109,7 +110,11 @@ public sealed class Keycloak : IKeycloak, IDisposable
         return true;
     }
 
-    public Task Delete(Guid person) => Change(HttpMethod.Delete, $"/{person}");
+    public async Task Delete(Guid person)
+    {
+        using var response = await Ask(HttpMethod.Delete, $"/{person}");
+        if (response.StatusCode != HttpStatusCode.NotFound) response.EnsureSuccessStatusCode();
+    }
 
     public void Dispose() => http.Dispose();
 

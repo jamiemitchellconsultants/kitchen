@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { accountApi, kitchenApi, ServerError, SignedOutError, type KitchenApi, type Look, type Me, type Membership, type PageOf, type Role } from './api'
+import { accountApi, kitchenApi, ServerError, SignedOutError, type KitchenApi, type Look, type Me, type Membership, type PageOf, type Role, type SiteDetails } from './api'
+import type { RoomAsked } from './pages'
 import type { Saving } from './saving'
 
 export type Group = Membership & { canEdit: boolean; api: KitchenApi }
@@ -12,6 +13,18 @@ export const canEdit = (role: Role) => role !== 'view'
 /** The group that was open last time, if they are still in it. */
 export const groupToShow = (groups: Membership[], remembered: string | null): Membership | null =>
   groups.find(g => g.id === remembered) ?? groups[0] ?? null
+
+/** Whether a room that the address asks for is there, in a group of theirs. Throws when the server couldn't say. */
+export async function canOpenRoom({ id, groups }: Me, { groupId, roomId }: RoomAsked): Promise<boolean> {
+  if (!groups.some(g => g.id === groupId)) return false
+  try {
+    return (await kitchenApi(groupId, id).rooms()).some(r => r.id === roomId)
+  } catch (e) {
+    // They have just left the group, or it has gone.
+    if (e instanceof ServerError && e.status === 404) return false
+    throw e
+  }
+}
 
 /** What someone signed in gets. With no group there is nothing to plan, so an admin goes straight to theirs. */
 export const signedInScreen = ({ admin, groups }: Pick<Me, 'admin' | 'groups'>): 'group' | 'admin' | 'noGroup' =>
@@ -86,6 +99,23 @@ export function useSession(): Session {
   const session = useContext(SessionContext)
   if (!session) throw new Error('Nobody is signed in here.')
   return session
+}
+
+let site: Promise<SiteDetails> | undefined
+
+/** What the site says about itself. undefined is not known yet, and nothing is set if the server couldn't be asked. */
+export function useSite(): SiteDetails | undefined {
+  const [details, setDetails] = useState<SiteDetails>()
+  useEffect(() => {
+    let current = true
+    site ??= accountApi.site().catch(() => {
+      site = undefined
+      return {}
+    })
+    void site.then(found => { if (current) setDetails(found) })
+    return () => { current = false }
+  }, [])
+  return details
 }
 
 /** What isn't saved yet, in every group and room. */

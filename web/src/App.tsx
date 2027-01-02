@@ -7,13 +7,13 @@ import { FinishesEditor, NameField, UnitEditor } from './Inspector'
 import { InvitePage } from './InvitePage'
 import { readKitchenFile } from './kitchenFile'
 import { isInset, type DesignOption, type KitchenFile, type Placement, type Product, type StoredRoom } from './model'
-import { failedSignIn, isInvitePage, noteAddress, pageInAddress, tokenInAddress, type Page } from './pages'
-import { PeopleView } from './PeopleView'
+import { failedSignIn, isInvitePage, noteAddress, pageInAddress, roomInAddress, signInAddress, tokenInAddress, type Page } from './pages'
+import { GetScanner, PeopleView } from './PeopleView'
 import { PlanView } from './PlanView'
 import { ProductPanel } from './ProductPanel'
 import { money, placeProduct, replaceWith } from './products'
 import { Saving, savingWords, whoIsHereNow } from './saving'
-import { GroupProvider, groupToShow, mayStillWork, SessionContext, signedInScreen, useGroup, useLoad, useSavingStatus, useSession, type Group, type OnError } from './session'
+import { canOpenRoom, GroupProvider, groupToShow, mayStillWork, SessionContext, signedInScreen, useGroup, useLoad, useSavingStatus, useSession, type Group, type OnError } from './session'
 import { useOptions } from './useOptions'
 import { CameraLink, View3D, type View3DHandle, type Viewpoint } from './View3D'
 
@@ -25,7 +25,10 @@ const watchAddress = (changed: () => void) => {
   return () => window.removeEventListener('hashchange', changed)
 }
 
-const usePage = () => pageInAddress(useSyncExternalStore(watchAddress, () => window.location.hash))
+const useHash = () => useSyncExternalStore(watchAddress, () => window.location.hash)
+
+/** Which room was open last in a group is kept under this. */
+const lastRoomIn = (groupId: string) => `room ${groupId}`
 
 const metres = (mm: number) => `${(mm / 1000).toFixed(1)} m`
 
@@ -221,14 +224,18 @@ export function App() {
 /** Signing out to use another account comes back to the front page, with the invitation still to be used. */
 const OpenInvitation = () => <a className="button" href="/invite">Open your invitation</a>
 
-const SignedOut = ({ isInvited }: { isInvited: boolean }) => (
-  <main className="welcome">
-    <h1>Kitchen planner</h1>
-    <p className="lead">Sign in to see your kitchen.</p>
-    <div className="buttons"><a className="button primary" href="/sign-in">Sign in</a>{isInvited && <OpenInvitation />}</div>
-    <p className="quiet">Forgotten your password? Ask the person who runs this site for a new one.</p>
-  </main>
-)
+function SignedOut({ isInvited }: { isInvited: boolean }) {
+  const hash = useHash()
+  return (
+    <main className="welcome">
+      <h1>Kitchen planner</h1>
+      <p className="lead">Sign in to see your kitchen.</p>
+      <div className="buttons"><a className="button primary" href={signInAddress(hash)}>Sign in</a>{isInvited && <OpenInvitation />}</div>
+      <p className="quiet">Forgotten your password? Ask the person who runs this site for a new one.</p>
+      <p className="quiet"><a href="/privacy">Privacy</a></p>
+    </main>
+  )
+}
 
 function NoGroup() {
   const { me, signOut, isInvited } = useSession()
@@ -245,13 +252,46 @@ function NoGroup() {
   )
 }
 
+/**
+ * Chooses the room that the address asks for, if it is theirs, and then the address is the planner's own again. The
+ * planner opens after that, so that it loads a room that was only just sent.
+ */
+function OpenRoom({ hash, onGroup, onError }: { hash: string; onGroup: (id: string) => void; onError: OnError }) {
+  const { me, checks } = useSession()
+  useEffect(() => {
+    let current = true
+    const { groupId, roomId } = roomInAddress(hash)!
+    const open = async () => {
+      try {
+        const isThere = await canOpenRoom(me, { groupId, roomId })
+        if (!current) return
+        if (isThere) {
+          localStorage.setItem(lastRoomIn(groupId), roomId)
+          onGroup(groupId)
+        } else onError("That room isn't there, or you can't see it.")
+      } catch (e) {
+        // Once they have signed in again, this is tried again.
+        if (!current || e instanceof SignedOutError || e instanceof SomeoneElseError) return
+        onError(e as Error)
+      }
+      window.history.replaceState(null, '', window.location.pathname + window.location.search)
+      window.dispatchEvent(new HashChangeEvent('hashchange'))
+    }
+    void open()
+    return () => { current = false }
+  }, [hash, checks])
+  return <main className="empty"><p role="status">Opening the room…</p></main>
+}
+
 function SignedIn({ groupId, onGroup, onError, onSuccess }: {
   groupId: string | null; onGroup: (id: string) => void; onError: OnError; onSuccess: (about: string) => void
 }) {
   const { me } = useSession()
-  const page = usePage()
+  const hash = useHash()
+  const page = pageInAddress(hash)
   const group = groupToShow(me.groups, groupId)
   const screen = signedInScreen(me)
+  if (roomInAddress(hash)) return <OpenRoom hash={hash} onGroup={onGroup} onError={onError} />
   // Whatever the address asks for, as the other pages belong to a group.
   if (screen === 'admin') return <><Header page="admin" group={null} /><AdminView onError={onError} /></>
   if (screen === 'noGroup' || !group) return <NoGroup />
@@ -333,7 +373,7 @@ function Kitchens({ page, instead, onError, onSuccess, children }: {
 }) {
   const group = useGroup()
   const { api, canEdit } = group
-  const lastRoom = `room ${group.id}`
+  const lastRoom = lastRoomIn(group.id)
   const [rooms, setRooms] = useState<StoredRoom[] | null>(null)
   const [roomId, setRoomId] = useState<string | null>(() => localStorage.getItem(lastRoom))
   const room = rooms?.find(r => r.id === roomId) ?? null
@@ -391,6 +431,7 @@ function Kitchens({ page, instead, onError, onSuccess, children }: {
           <h1>No rooms yet</h1>
           {canEdit && <p>Import a kitchen file, or a room file shared from your phone.</p>}
           {importButton}
+          {canEdit && <GetScanner />}
         </main>
       ))}
     </>
@@ -562,7 +603,7 @@ function Planner({ stored, page, instead, onError, children }: {
             <section>
               <h2>{problems.length ? `${problems.length} to check` : 'Everything fits'}</h2>
               <ul className="problems">
-                {problems.map((p, i) => <li key={i}><button onClick={() => setSelected(p.placements.at(-1)!)}>{p.message}</button></li>)}
+                {problems.map((p, i) => <li key={i}><button onClick={() => setSelected(p.placements.at(-1) ?? null)}>{p.message}</button></li>)}
               </ul>
             </section>
             <section>

@@ -28,7 +28,18 @@ public static class Schema
             -- Anyone who signed in at or before this has to sign in again.
             sessions_from timestamptz,
             -- Deactivated here, but Keycloak hasn't shut the account yet.
-            keycloak_pending boolean not null default false);
+            keycloak_pending boolean not null default false,
+            -- Their login, name and address are gone for good. The row stays, for the links that they made and used.
+            deleted_at timestamptz);
+        -- For a database from before anyone could be deleted. Only then, because even when it changes nothing this waits for
+        -- everyone who is using the table in another copy, and everyone who comes after waits for it.
+        do $$
+        begin
+            if not exists (select from information_schema.columns
+                           where table_schema = current_schema() and table_name = 'people' and column_name = 'deleted_at') then
+                alter table people add column if not exists deleted_at timestamptz;
+            end if;
+        end $$;
         create table if not exists groups (
             id uuid primary key,
             name text not null,

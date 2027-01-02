@@ -32,6 +32,10 @@ export function standing({ deactivated, keycloakPending }: KnownPerson): string 
   return keycloakPending ? "Shut out of Kitchen. Their sign-in account couldn't be reached: press Deactivate again." : 'Deactivated'
 }
 
+/** What an admin is asked before someone is deleted. */
+export const beforeDeleting = (name: string) =>
+  `Delete ${name}'s login, name and address? What they made stays with their group. You can't undo this.`
+
 /** What came of pressing the button, going by the row that came back. */
 export function outcome(person: KnownPerson, asked: 'deactivate' | 'reactivate'): string {
   const { name, deactivated, keycloakPending } = person

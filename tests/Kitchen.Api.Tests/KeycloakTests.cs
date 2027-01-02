@@ -153,10 +153,19 @@ public class KeycloakTests
     }
 
     [Fact]
+    public async Task An_account_that_is_gone_already_counts_as_deleted()
+    {
+        network.Answer = _ => new(HttpStatusCode.NotFound);
+        await Connect().Delete(person);
+        Assert.Equal($"DELETE {Users}/{person}", network.Sent.Last().Line);
+    }
+
+    [Fact]
     public async Task A_realm_that_is_not_found_says_nothing_about_the_account()
     {
         network.TokenStatus = HttpStatusCode.NotFound;
         await Assert.ThrowsAsync<HttpRequestException>(() => Connect().Exists(person));
+        await Assert.ThrowsAsync<HttpRequestException>(() => Connect().Delete(person));
     }
 
     [Theory]
@@ -168,15 +177,16 @@ public class KeycloakTests
     {
         network.Answer = _ => new(status) { Content = new StringContent("made-up-password") };
         var keycloak = Connect();
-        foreach (var ask in new[] { () => keycloak.Disable(person), () => keycloak.Enable(person), () => keycloak.Delete(person),
-            () => keycloak.SetTemporaryPassword(person, "made-up-password"), keycloak.Accounts, () => keycloak.IsAdmin(person) })
+        foreach (var ask in new[] { () => keycloak.Disable(person), () => keycloak.Enable(person), () => keycloak.SetTemporaryPassword(person, "made-up-password"), keycloak.Accounts, () => keycloak.IsAdmin(person) })
         {
             var failure = (await Assert.ThrowsAsync<HttpRequestException>(ask)).ToString();
             foreach (var secret in new[] { Secret, "token-1", "made-up-password" }) Assert.DoesNotContain(secret, failure);
         }
-        if (status != HttpStatusCode.NotFound) await Assert.ThrowsAsync<HttpRequestException>(() => keycloak.Exists(person));
+        // These two say something about an account that isn't found.
+        foreach (var ask in new[] { () => keycloak.Exists(person), () => keycloak.Delete(person) })
+            if (status != HttpStatusCode.NotFound) await Assert.ThrowsAsync<HttpRequestException>(ask);
         // Each stopped at its first failure. So nobody is enabled, or given a password, while a session may be left.
-        Assert.Equal(status == HttpStatusCode.NotFound ? 6 : 7, network.Sent.Count(asked => asked.Line != $"POST {Tokens}"));
+        Assert.Equal(status == HttpStatusCode.NotFound ? 5 : 7, network.Sent.Count(asked => asked.Line != $"POST {Tokens}"));
     }
 
     private static Func<HttpRequestMessage, HttpResponseMessage> PageOf(List<KeycloakAccount> all) => request =>

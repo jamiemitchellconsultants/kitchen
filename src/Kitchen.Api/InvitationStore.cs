@@ -55,7 +55,7 @@ public sealed class InvitationStore(NpgsqlDataSource db, TimeProvider clock, ICo
         // Looked at only once it is locked, as when accepting.
         await Execute(new("select from invitations where id = $1 for update", connection), id);
         var cancelled = await Read(new($"""
-            update invitations set cancelled_at = case when accepted_at is null then coalesce(cancelled_at, $1) end
+            update invitations set cancelled_at = case when accepted_at is null then coalesce(cancelled_at, $1) end, label = ''
             where id = $3 and {OfGroup} and ($2 is null or exists (
                 select from members where group_id = $2 and person_id = $4 and role in ('edit', 'owner')))
             returning accepted_at is null
@@ -73,7 +73,34 @@ public sealed class InvitationStore(NpgsqlDataSource db, TimeProvider clock, ICo
         const string unused = "created_by = $1 and ($2::uuid is null or group_id = $2) and accepted_at is null and cancelled_at is null";
         // In the order that deleting a group locks them, so that the two can't wait for each other.
         await Execute(new($"select from invitations where {unused} order by id for update", connection), by, group);
-        await Execute(new($"update invitations set cancelled_at = $3 where {unused}", connection), by, group, Now);
+        await Execute(new($"update invitations set cancelled_at = $3, label = '' where {unused}", connection), by, group, Now);
+    }
+
+    /// <summary>
+    /// Empties the labels of links that don't work any more. A label says who a link is for, and is only shown while it is
+    /// open. Using or cancelling a link empties it too, so this is for those that expired, and those from before that was so.
+    /// </summary>
+    public Task ForgetLabels() => EmptyLabels($"id in (with links as ({Links}) select id from links where state <> 'open')", Now);
+
+    /// <summary>Empties every label that has someone's name or email address in it, and those of the links that they used.</summary>
+    public static Task ForgetPerson(NpgsqlConnection connection, Guid person) => EmptyLabels(connection, """
+        accepted_by = $1 or exists (select from people where id = $1 and
+            (btrim(name) <> '' and strpos(lower(label), lower(btrim(name))) > 0 or email <> '' and strpos(lower(label), lower(email)) > 0))
+        """, person);
+
+    private async Task EmptyLabels(string which, params object?[] values)
+    {
+        await using var connection = await db.OpenConnectionAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+        await EmptyLabels(connection, which, values);
+        await transaction.CommitAsync();
+    }
+
+    private static async Task EmptyLabels(NpgsqlConnection connection, string which, params object?[] values)
+    {
+        // In the same order as CancelAll, for the same reason.
+        await Execute(new($"select from invitations where label <> '' and ({which}) order by id for update", connection), values);
+        await Execute(new($"update invitations set label = '' where label <> '' and ({which})", connection), values);
     }
 
     public async Task<InvitationDetails> Look(byte[] hash) => await Find(db.CreateCommand(FindLink), hash) switch
@@ -121,7 +148,7 @@ public sealed class InvitationStore(NpgsqlDataSource db, TimeProvider clock, ICo
         if (added == 0) return new(link.State, group);
 
         // A link that started a group remembers which, so that accepting it again finds the group.
-        await Execute(new("update invitations set accepted_at = $2, accepted_by = $3, group_id = $4 where id = $1", connection),
+        await Execute(new("update invitations set accepted_at = $2, accepted_by = $3, group_id = $4, label = '' where id = $1", connection),
             link.Id, Now, person, group.Id);
         await transaction.CommitAsync();
         return new(InvitationState.Used, group);

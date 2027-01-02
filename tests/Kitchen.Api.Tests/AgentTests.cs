@@ -245,7 +245,7 @@ public class AgentTests(KitchenFactory factory) : IClassFixture<KitchenFactory>
     [Fact]
     public void Outside_groups_agents_reach_only_these()
     {
-        string[] open = ["/health", "/openapi/{documentName}.json", "/sign-in", "/sign-out", "/api/me"];
+        string[] open = ["/health", "/openapi/{documentName}.json", "/sign-in", "/sign-out", "/api/me", "/api/site"];
         Assert.Equal(open.Order(), factory.Endpoints
             .Where(endpoint => !IsInAGroup(endpoint) && !IsForAdmins(endpoint) && endpoint.Metadata.GetMetadata<PeopleOnlyPath>() is null)
             .Select(PathOf).Order());
