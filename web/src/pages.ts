@@ -12,6 +12,27 @@ export function pageInAddress(hash: string): Page {
   return { page: 'planner' }
 }
 
+/** A room that the iPhone app or a link asks for, as #room/{group}/{room}. */
+export type RoomAsked = { groupId: string; roomId: string }
+
+const ROOM = /^#room\/([0-9a-f-]{36})\/([0-9a-f-]{36})$/
+
+export function roomInAddress(hash: string): RoomAsked | null {
+  const [, groupId, roomId] = ROOM.exec(hash.toLowerCase()) ?? []
+  return groupId && roomId ? { groupId, roomId } : null
+}
+
+/** Where to sign in. The part after # never reaches the server by itself, so a room that is asked for is sent along. */
+export const signInAddress = (hash: string) =>
+  roomInAddress(hash) ? `/sign-in?returnUrl=${encodeURIComponent(`/${hash}`)}` : '/sign-in'
+
+/** What the site says about privacy. Anyone can open it. */
+export const isPrivacyPage = (pathname: string) => pathname === '/privacy'
+
+/** The link for an email or web address, or null for anything else. */
+export const contactLink = (contact: string): string | null =>
+  /^https:\/\//.test(contact) ? contact : /^[^\s@?&/:]+@[^\s@?&/:]+$/.test(contact) ? `mailto:${contact}` : null
+
 /** Invitations have one page. A token that is left in the tab shows nothing anywhere else. */
 export const isInvitePage = (pathname: string) => pathname === '/invite'
 

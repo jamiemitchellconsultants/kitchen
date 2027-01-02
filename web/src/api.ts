@@ -5,6 +5,9 @@ export type Role = 'view' | 'edit' | 'owner'
 export type Membership = { id: string; name: string; role: Role }
 export type Me = { id: string; name: string; email: string; admin: boolean; groups: Membership[] }
 
+/** What the site says about itself. Each part is there only if whoever runs it has set it. */
+export type SiteDetails = { operator?: string; contact?: string; backups?: string; scannerLink?: string }
+
 /** What a link can be used for. Everything but `state` is there only while it is open, and `group` only if it joins one. */
 export type Look = {
   state: 'open' | 'used' | 'expired' | 'cancelled' | 'unknown'
@@ -98,6 +101,7 @@ const from = (after?: string) => (after === undefined ? '' : `?after=${encodeURI
 
 export const accountApi = {
   me: () => request<Me>(null, 'GET', '/api/me'),
+  site: () => request<SiteDetails>(null, 'GET', '/api/site'),
   look: (token: string, person?: string) => request<Look>(person ?? null, 'POST', '/api/invitations/look', { token }),
   /** `groupName` is for a link that starts a group. */
   accept: (token: string, person: string, groupName?: string) =>

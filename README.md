@@ -68,6 +68,18 @@ notes. Each of them can **view**, can **edit**, or is the **owner**, who also de
 Whoever opens a link creates an account, or signs in with the one they have. An account without an invitation opens
 nothing, and is deleted after a day.
 
+### What the site says about itself
+
+Anyone can open `/privacy`, which says what is kept, who can see it and how to have it deleted. These settings of the API fill
+it in. All of them are optional, and anyone can read them at `/api/site`.
+
+| Setting | What it is |
+| --- | --- |
+| `Site__Operator` | Who runs the site |
+| `Site__Contact` | Where to write to them, such as an email address |
+| `Site__Backups` | How long backups are kept, such as `6 months` |
+| `Site__ScannerLink` | Where to get the iPhone app, starting with `https://`. Without it, the planner doesn't offer the app |
+
 ## Plan a kitchen
 
 Open <http://localhost:8080>. Choose a room, then an option.
@@ -85,6 +97,8 @@ Open <http://localhost:8080>. Choose a room, then an option.
   ignores these files, because they hold real measurements.
 
 Changes save themselves.
+
+To link to one room, use `/#room/{group}/{room}` with their ids. It opens for anyone who can see the room, once they sign in.
 
 ### Use real products
 

@@ -63,6 +63,7 @@ export function InvitePage({ token, me, onLooked, onOpen, onAnotherAccount }: {
       <h1>Kitchen planner</h1>
       {problem && <p className="problem" role="alert">{problem}</p>}
       {children}
+      <p className="quiet"><a href="/privacy">Privacy</a></p>
     </main>
   )
   const who = me && <p className="who">You're signed in as {me.name || me.email}. <button onClick={onAnotherAccount}>Use another account</button></p>

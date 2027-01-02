@@ -525,14 +525,14 @@ public class SignInTests(KitchenFactory factory) : IClassFixture<KitchenFactory>
     }
 
     [Fact]
-    public async Task The_invitation_page_is_the_planner()
+    public async Task The_invitation_and_privacy_pages_are_the_planner()
     {
         var folder = Directory.CreateTempSubdirectory("kitchen-page-");
         try
         {
             await File.WriteAllTextAsync(Path.Combine(folder.FullName, "index.html"), "<title>Kitchen planner</title>", Stop);
             await using var api = new KitchenFactory { Settings = { ["webroot"] = folder.FullName } };
-            foreach (var path in new[] { "/", "/invite", "/invite?from=post" })
+            foreach (var path in new[] { "/", "/invite", "/invite?from=post", "/privacy" })
             {
                 var response = await api.Nobody().GetAsync(path, Stop);
                 Assert.Equal("text/html", response.Content.Headers.ContentType?.MediaType);
@@ -543,6 +543,17 @@ public class SignInTests(KitchenFactory factory) : IClassFixture<KitchenFactory>
         {
             folder.Delete(recursive: true);
         }
+    }
+
+    [Fact]
+    public async Task A_room_in_the_address_is_still_there_after_signing_in()
+    {
+        var room = $"/#room/{Guid.NewGuid()}/{Guid.NewGuid()}";
+        var back = await factory.SignInAs(factory.Browser(), Guid.NewGuid(), returnUrl: room);
+        Assert.Equal(room, back.Headers.Location!.ToString());
+        await using var api = new KitchenFactory { KeycloakIsAway = true };
+        var failed = await api.Browser().GetAsync($"/sign-in?returnUrl={Uri.EscapeDataString(room)}", Stop);
+        Assert.Equal($"/?signIn=failed{room[1..]}", failed.Headers.Location!.ToString());
     }
 
     [Theory]
