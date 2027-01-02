@@ -105,7 +105,8 @@ private struct QuestionView: View {
         Form {
             switch question {
             case .which(let groups):
-                Section("Send it to which group?") {
+                Section { Text("Send it to which group?").font(.headline) }
+                Section {
                     ForEach(groups, id: \.id) { group in button(group.name) { await sender.add(to: group) } }
                 }
             case .update(let ask):
