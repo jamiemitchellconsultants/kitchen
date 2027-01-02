@@ -26,6 +26,9 @@ struct HomeView: View {
                     Text(RoomCaptureSession.isSupported
                         ? "Clear the floor edges and open the blinds. Walk slowly round the room, pointing the phone at each wall from floor to ceiling."
                         : "Scanning needs an iPhone Pro. You can try the example room.")
+                    if store.hasUnreadable {
+                        Text("This version of the app can't open the room that was here. It's kept until you scan again, in case an update can open it.")
+                    }
                 } actions: {
                     if RoomCaptureSession.isSupported {
                         Button("Scan the kitchen") { scanning = true }.buttonStyle(.borderedProminent)

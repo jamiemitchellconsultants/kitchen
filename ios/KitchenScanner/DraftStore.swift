@@ -12,22 +12,22 @@ final class DraftStore: ObservableObject, DraftHolder {
     @Published var saveError: String?
 
     private static let folder = URL.applicationSupportDirectory
-    private static let draftFile = folder.appending(path: "draft.json")
+    private let file = DraftFile(folder: folder)
     /// RoomPlan's own result, kept so a scan can be converted again without rescanning.
     private static let rawFile = folder.appending(path: "kitchen.scan.json")
     private static let sharedRoomFile = URL.temporaryDirectory.appending(path: "kitchen.room.json")
 
-    init() {
-        if let data = try? Data(contentsOf: Self.draftFile) {
-            draft = try? JSONDecoder().decode(Draft.self, from: data)
-        }
-    }
+    init() { draft = file.read() }
+
+    /// Whether there is a room here that this version of the app can't read.
+    var hasUnreadable: Bool { file.hasUnreadable }
 
     func finish(_ captured: CapturedRoom) throws {
         let converted = try convert(Scan(captured), name: "My kitchen")
         try FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)
         try JSONEncoder().encode(captured).write(to: Self.rawFile, options: .atomic)
         draft = Draft(room: converted.room, warnings: converted.warnings)
+        if saveError == nil { file.removeUnreadable() }
     }
 
     /// Nil for the example room, which has none.
@@ -47,12 +47,7 @@ final class DraftStore: ObservableObject, DraftHolder {
 
     private func save() {
         do {
-            guard let draft else {
-                try? FileManager.default.removeItem(at: Self.draftFile)
-                return
-            }
-            try FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)
-            try JSONEncoder().encode(draft).write(to: Self.draftFile, options: .atomic)
+            try file.write(draft)
             saveError = nil
         } catch {
             saveError = "This room couldn't be saved on the phone: \(error.localizedDescription)"

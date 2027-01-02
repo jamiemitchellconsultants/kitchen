@@ -21,6 +21,19 @@ public struct Draft: Codable, Sendable {
         self.warnings = warnings
     }
 
+    /// Only the room has to be there. Anything else that is missing, or has another form, may come from another version of
+    /// the app, and isn't worth losing a scan for.
+    public init(from decoder: any Decoder) throws {
+        let saved = try decoder.container(keyedBy: CodingKeys.self)
+        room = try saved.decode(Room.self, forKey: .room)
+        id = (try? saved.decode(UUID.self, forKey: .id)) ?? UUID()
+        warnings = (try? saved.decode([String].self, forKey: .warnings)) ?? []
+        sent = try? saved.decode(Sent.self, forKey: .sent)
+        sentRoom = try? saved.decode(Room.self, forKey: .sentRoom)
+        newRoom = try? saved.decode(NewRoom.self, forKey: .newRoom)
+        tried = (try? saved.decode([Room].self, forKey: .tried)) ?? []
+    }
+
     /// Whether everything on the phone has been sent.
     public var isInKitchen: Bool { sent != nil && sentRoom == room }
 
