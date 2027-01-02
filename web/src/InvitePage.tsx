@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
-import { accountApi, type Me } from './api'
+import { accountApi, type Look, type Me } from './api'
 import { inviteNext, inviteStep, openInvitation, type InviteNext } from './session'
 
 const dead = {
@@ -10,9 +10,11 @@ const dead = {
 }
 
 /** What someone sees when they open a link. Looking uses nothing up: only the button does. */
-export function InvitePage({ token, me, onOpen, onAnotherAccount }: {
+export function InvitePage({ token, me, onLooked, onOpen, onAnotherAccount }: {
   token: string | null
   me: Me | null
+  /** What the link turned out to be. */
+  onLooked: (state: Look['state']) => void
   /** They are in the group, so show it. `accepted` is when the link got them in, and is done with. */
   onOpen: (groupId: string, accepted: boolean) => void
   onAnotherAccount: () => void
@@ -36,7 +38,11 @@ export function InvitePage({ token, me, onOpen, onAnotherAccount }: {
     let current = true
     setOpened(null)
     setProblem(null)
-    void openInvitation(token, person).then(next => { if (current && !isDone(next)) setOpened(next) })
+    void openInvitation(token, person).then(next => {
+      if (!current || isDone(next)) return
+      setOpened(next)
+      if (next.to === 'show') onLooked(next.look.state)
+    })
     return () => { current = false }
   }, [token, person, looks])
 

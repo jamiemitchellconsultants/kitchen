@@ -169,7 +169,7 @@ function DeleteGroup({ name, onDelete, onCancel }: { name: string; onDelete: () 
   const matches = text.trim() === name.trim()
   return (
     <form className="sure" onSubmit={e => { e.preventDefault(); if (matches) onDelete() }}>
-      <p id="delete-warning">Delete "{name}" and everything in it? You can't undo this. Backups keep a copy for up to 6 months.</p>
+      <p id="delete-warning">Delete "{name}" and everything in it? You can't undo this. Backups may keep a copy for a while.</p>
       <label className="wide">Type the group's name to delete it
         <input autoFocus autoComplete="off" aria-describedby="delete-warning" value={text} onChange={e => setText(e.target.value)} />
       </label>

@@ -7,7 +7,7 @@ import type { DesignOption } from './model'
 import { addressOf, type Note } from './notes'
 import { failedSignIn, isInvitePage, pageInAddress, tokenInAddress } from './pages'
 import { lastHere, megabytes, outcome, people, standing, untilDay } from './people'
-import { canEdit, groupToShow, inviteLink, inviteNext, inviteStep, openInvitation } from './session'
+import { canEdit, groupToShow, inviteLink, inviteNext, inviteStep, mayStillWork, openInvitation } from './session'
 
 const server = vi.fn<typeof fetch>()
 const asked = () => server.mock.calls.map(([address, how]) => `${how?.method} ${address}`)
@@ -130,6 +130,22 @@ describe('an invitation', () => {
     ['open', me('g2'), join, 'join'],
     ['open, to a group they are in', me('g2', 'g1'), join, 'member'],
   ])('shows the right step when it is %s', (_, who, look, step) => { expect(inviteStep(who, look)).toBe(step) })
+
+  it.each<[Look['state'] | null, string, boolean]>([
+    [null, 'signed in', true],
+    [null, 'signed out', true],
+    ['open', 'signed in', true],
+    ['open', 'signed out', true],
+    // Only the one who used it can still open their group with it, and by now that has been tried for them.
+    ['used', 'signed in', false],
+    ['used', 'signed out', true],
+    ['expired', 'signed in', false],
+    ['expired', 'signed out', false],
+    ['cancelled', 'signed out', false],
+    ['unknown', 'signed out', false],
+  ])('is offered again when it was last seen as %s and they are %s: %s', (state, who, offered) => {
+    expect(mayStillWork(state, who === 'signed in')).toBe(offered)
+  })
 
   it('puts the token where servers never see it', () => {
     expect(inviteLink('https://k.example.test', 'abc')).toBe('https://k.example.test/invite#abc')

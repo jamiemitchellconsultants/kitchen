@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { AdminView } from './AdminView'
-import { accountApi, SignedOutError, SomeoneElseError, watchSession, type Me } from './api'
+import { accountApi, SignedOutError, SomeoneElseError, watchSession, type Look, type Me } from './api'
 import { catalogue, makePlacement } from './catalogue'
 import { figuresFor, findProblems, priceOf } from './checks'
 import { FinishesEditor, NameField, UnitEditor } from './Inspector'
@@ -13,7 +13,7 @@ import { PlanView } from './PlanView'
 import { ProductPanel } from './ProductPanel'
 import { money, placeProduct, replaceWith } from './products'
 import { Saving, savingWords, whoIsHereNow } from './saving'
-import { GroupProvider, groupToShow, SessionContext, useGroup, useLoad, useSavingStatus, useSession, type Group, type OnError } from './session'
+import { GroupProvider, groupToShow, mayStillWork, SessionContext, useGroup, useLoad, useSavingStatus, useSession, type Group, type OnError } from './session'
 import { useOptions } from './useOptions'
 import { CameraLink, View3D, type View3DHandle, type Viewpoint } from './View3D'
 
@@ -31,11 +31,17 @@ const metres = (mm: number) => `${(mm / 1000).toFixed(1)} m`
 
 /** Where an invitation is kept while someone signs in. Only this tab has it. */
 const INVITATION = 'invitation'
+/** What it was when it was last looked at. */
+const INVITATION_STATE = 'invitationState'
+
+const forgetInvitation = () => { for (const key of [INVITATION, INVITATION_STATE]) sessionStorage.removeItem(key) }
 
 /** Moves an invitation out of the address, so that it isn't seen or shared by accident. */
 function takeInvitation(): string | null {
   const token = tokenInAddress(window.location)
   if (token) {
+    // Nothing is known yet about another link.
+    if (token !== sessionStorage.getItem(INVITATION)) sessionStorage.removeItem(INVITATION_STATE)
     sessionStorage.setItem(INVITATION, token)
     window.history.replaceState(null, '', window.location.pathname + window.location.search)
   }
@@ -60,7 +66,9 @@ export function App() {
   const [messages, setMessages] = useState<{ about: string; text: string }[]>([])
   const [saving] = useState(() => new Saving(accountApi.me))
   const [invitation, setInvitation] = useState(takeInvitation)
+  const [invitationState, setInvitationState] = useState(() => sessionStorage.getItem(INVITATION_STATE) as Look['state'] | null)
   const isInvitation = isInvitePage(window.location.pathname)
+  const isInvited = invitation !== null && mayStillWork(invitationState, !!me)
 
   const clear = useCallback((about: string) => setMessages(all => (all.some(m => m.about === about) ? all.filter(m => m.about !== about) : all)), [])
   const onError: OnError = useCallback((why, about) => {
@@ -149,8 +157,13 @@ export function App() {
     setGroupId(id)
   }
 
+  const looked = (state: Look['state']) => {
+    sessionStorage.setItem(INVITATION_STATE, state)
+    setInvitationState(state)
+  }
+
   const openInvited = (id: string, accepted: boolean) => {
-    if (accepted) sessionStorage.removeItem(INVITATION)
+    if (accepted) forgetInvitation()
     localStorage.setItem('group', id)
     window.location.replace('/')
   }
@@ -166,7 +179,7 @@ export function App() {
       saving.forget()
       last.current = null
       if (!isInvitation) {
-        sessionStorage.removeItem(INVITATION)
+        forgetInvitation()
         setInvitation(null)
       }
       setMe(null)
@@ -178,8 +191,8 @@ export function App() {
     }
   }, [saving, person, onError, isInvitation])
 
-  const session = useMemo(() => me && { me, saving, checks, refresh: check, signOut: () => void signOut(), isInvited: invitation !== null },
-    [me, saving, checks, check, signOut, invitation])
+  const session = useMemo(() => me && { me, saving, checks, refresh: check, signOut: () => void signOut(), isInvited },
+    [me, saving, checks, check, signOut, isInvited])
 
   return (
     <div className="app" inert={leaving}>
@@ -194,8 +207,8 @@ export function App() {
       ))}
       {me === undefined ? cannotAsk && <main className="empty"><button onClick={() => void check()}>Try again</button></main>
         : isInvitation ? (
-          <InvitePage token={invitation} me={me} onOpen={openInvited} onAnotherAccount={() => void signOut()} />
-        ) : me === null ? <SignedOut isInvited={invitation !== null} />
+          <InvitePage token={invitation} me={me} onLooked={looked} onOpen={openInvited} onAnotherAccount={() => void signOut()} />
+        ) : me === null ? <SignedOut isInvited={isInvited} />
         : session && (
           <SessionContext value={session}>
             <SignedIn key={session.me.id} groupId={groupId} onGroup={openGroup} onError={onError} onSuccess={clear} />

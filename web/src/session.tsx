@@ -54,6 +54,13 @@ export async function openInvitation(token: string | null, person?: string): Pro
   }
 }
 
+/**
+ * Whether to offer a link again, by what it was when it was last looked at. null is before that. The token is kept even
+ * if not, so that the page can still say what is wrong with it.
+ */
+export const mayStillWork = (state: Look['state'] | null, isSignedIn: boolean) =>
+  state === null || state === 'open' || (state === 'used' && !isSignedIn)
+
 export const inviteLink = (origin: string, token: string) => `${origin}/invite#${token}`
 
 type Session = {
