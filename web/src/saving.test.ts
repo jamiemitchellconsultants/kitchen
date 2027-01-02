@@ -38,6 +38,7 @@ const server = vi.fn<typeof fetch>(async (address, how) => {
 let saving: Saving
 let events: SavingEvent[]
 const told = (kind: SavingEvent['kind']) => events.filter(e => e.kind === kind)
+const lost = () => events.reduce((sum, e) => sum + (e.kind === 'me' ? e.lost : 0), 0)
 const change = (id: string, notes: string, { group = 'g1', roomId = 'r1', size = 0, person = 'jo' } = {}) =>
   saving.put({ api: kitchenApi(group, person), roomId, id, option: design(notes, size) })
 /** Lets the wait after a change pass, and everything that follows from it. */
@@ -326,11 +327,11 @@ describe('someone else signing in', () => {
     change('o1', 'a')
     signedIn = sam
     change('o1', 'b', { person: 'sam' })
-    await saving.check()
     await later()
     expect(saves).toMatchObject([{ as: 'sam', notes: 'b' }])
     expect(meantFor).toEqual(['sam'])
     expect(saving.status).toEqual({ waiting: 0, failing: 0 })
+    expect(lost()).toBe(1)
   })
 
   it('leaves what the second changes alone when the first save of the design comes back', async () => {
@@ -344,6 +345,23 @@ describe('someone else signing in', () => {
     await later()
     expect(saves.map(s => [s.as, s.notes])).toEqual([['jo', 'a'], ['sam', 'b']])
     expect(saving.status.waiting).toBe(0)
+    // It arrived, so nothing was let go.
+    expect(lost()).toBe(0)
+  })
+
+  it('counts the first change as let go when it was on its way and did not arrive', async () => {
+    let fail = () => {}
+    refuse = () => new Promise(done => { fail = () => { refuse = null; done(answer(500)) } })
+    change('o1', 'a')
+    await later()
+    signedIn = sam
+    change('o1', 'b', { person: 'sam' })
+    fail()
+    await later()
+    expect(saves.map(s => [s.as, s.notes])).toEqual([['jo', 'a'], ['sam', 'b']])
+    expect(lost()).toBe(1)
+    await saving.check()
+    expect(lost()).toBe(1)
   })
 
   it('is told to whoever is here now, and so is every change that was let go', () => {
@@ -385,7 +403,7 @@ describe('someone else signing in', () => {
     expect(saves).toHaveLength(2)
     expect(new Set(meantFor)).toEqual(new Set(['jo']))
     // Asked once for the refusal and perhaps again for coming back, and the change is counted once.
-    expect(events.reduce((sum, e) => sum + (e.kind === 'me' ? e.lost : 0), 0)).toBe(1)
+    expect(lost()).toBe(1)
     expect(saving.status.waiting).toBe(0)
   })
 

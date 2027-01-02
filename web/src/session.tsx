@@ -64,6 +64,8 @@ type Session = {
   /** Asks the server again, after something that changes their groups or what they can do. */
   refresh: () => Promise<void>
   signOut: () => void
+  /** This tab holds an invitation, which may still be to be used. */
+  isInvited: boolean
 }
 
 export const SessionContext = createContext<Session | null>(null)

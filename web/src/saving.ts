@@ -41,6 +41,8 @@ export class Saving {
   #waiting = new Map<string, Waiting>()
   #onTheirWay = new Map<Promise<unknown>, string>()
   #closingSize = 0
+  /** Designs that gave way to someone else's change, until they are told. */
+  #gaveWay = 0
   #listeners = new Set<(event: SavingEvent) => void>()
   #checking: Promise<Me> | null = null
   #whoIsIt: () => Promise<Me>
@@ -56,7 +58,9 @@ export class Saving {
     const waiting = this.#waiting.get(id)
     clearTimeout(waiting?.timer)
     // What someone else changed is not this person's to save.
-    const change: Waiting = waiting?.api.person === api.person ? waiting : { api, roomId, id, option, failed: false }
+    const isTheirs = waiting?.api.person === api.person
+    if (waiting && !isTheirs) void this.#giveWay(waiting)
+    const change: Waiting = isTheirs ? waiting! : { api, roomId, id, option, failed: false }
     change.option = option
     change.timer = setTimeout(() => void this.send(id), DELAY)
     this.#waiting.set(id, change)
@@ -164,9 +168,18 @@ export class Saving {
   async #ask() {
     const me = await this.#whoIsIt()
     const others = this.#of().filter(c => c.api.person !== me.id)
+    const lost = others.length + this.#gaveWay
+    this.#gaveWay = 0
     this.#letGo(others)
-    this.#tell({ kind: 'me', me, lost: others.length })
+    this.#tell({ kind: 'me', me, lost })
     return me
+  }
+
+  /** Counts a change as let go because someone else has changed the design, unless it is on its way and arrives. */
+  async #giveWay(change: Waiting) {
+    if (change.sent === change.option && await change.sending) return
+    this.#gaveWay++
+    await this.check().catch(() => { /* They are told once it is known who is here. */ })
   }
 
   /** The page is in front again. Who is signed in, and what they can do, may have changed. */
