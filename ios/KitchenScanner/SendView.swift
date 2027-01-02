@@ -9,7 +9,7 @@ struct SendView: View {
     let isTyping: Bool
 
     var body: some View {
-        Section("Send to Kitchen") {
+        Section {
             account
             if let obstacle = sender.account.obstacle {
                 Text(obstacle)
@@ -33,6 +33,10 @@ struct SendView: View {
             }
             if sender.isBusy { ProgressView().frame(maxWidth: .infinity).accessibilityLabel("Please wait") }
             if let message = sender.message { status(message, "exclamationmark.circle.fill", .red) }
+        } header: {
+            Text("Send to Kitchen")
+        } footer: {
+            PrivacyLink(address: sender.privacy)
         }
     }
 
@@ -73,6 +77,15 @@ struct SendView: View {
 
     private func button(_ title: String, _ press: @escaping () async -> Void) -> some View {
         Button(title) { Task { await press() } }.disabled(sender.isBusy)
+    }
+}
+
+struct PrivacyLink: View {
+    let address: URL
+
+    // The space around it can be pressed too.
+    var body: some View {
+        Link(destination: address) { Text("Privacy").font(.footnote).padding(.vertical, 10).contentShape(.rect) }
     }
 }
 

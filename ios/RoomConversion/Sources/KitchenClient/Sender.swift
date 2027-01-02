@@ -104,6 +104,9 @@ public enum Account: Equatable, Sendable {
         return "Save as a new room in \(group.name)"
     }
 
+    /// What the site says about privacy.
+    public var privacy: URL { site.privacy }
+
     /// The draft's room in the planner, once it has been sent.
     public var address: URL? { drafts.draft?.sent.map(site.address) }
 

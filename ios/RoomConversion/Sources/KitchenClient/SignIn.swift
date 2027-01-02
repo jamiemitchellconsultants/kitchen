@@ -32,6 +32,9 @@ public struct Site: Sendable {
         URL(string: "\(kitchen.absoluteString)/#room/\(sent.group.uuidString.lowercased())/\(sent.room.uuidString.lowercased())")!
     }
 
+    /// What the site says about privacy. Anyone can open it.
+    public var privacy: URL { kitchen.appending(path: "privacy") }
+
     func signIn(_ step: String) -> URL { realm.appending(path: "protocol/openid-connect/\(step)") }
 }
 

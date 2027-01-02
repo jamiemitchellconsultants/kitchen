@@ -664,6 +664,10 @@ func theWarningGivesTheDayWhereThePhoneIs(_ changedAt: String?, _ day: String?) 
         == "https://kitchen.example.test/#room/\(family.id.uuidString.lowercased())/\(sent.room.uuidString.lowercased())")
 }
 
+@Test func thePrivacyPageIsOnTheSite() {
+    #expect(site.privacy.absoluteString == "https://kitchen.example.test/privacy")
+}
+
 @Test func theExampleIsTheSampleUnderAnotherName() {
     var room = exampleRoom
     room.name = "Example kitchen"
