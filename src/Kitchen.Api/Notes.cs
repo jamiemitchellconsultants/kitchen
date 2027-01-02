@@ -40,7 +40,8 @@ public static partial class Notes
             late.Token.Register(http.Abort);
             if (await store.Note(group, name) is not { } note) return Results.NotFound();
             http.Response.Headers.CacheControl = Kept;
-            return Results.Bytes(note.Content, Types[name[(name.LastIndexOf('.') + 1)..]],
+            // As a stream it goes a little at a time. Bytes are all copied to the web server's memory first.
+            return Results.Stream(new MemoryStream(note.Content), Types[name[(name.LastIndexOf('.') + 1)..]],
                 entityTag: new EntityTagHeaderValue($"\"{note.UpdatedAt.Ticks:x}\""));
         }).Needs(GroupRole.View);
         notes.MapPut("/{name}", async (

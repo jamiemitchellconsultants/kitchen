@@ -7,7 +7,7 @@ namespace Kitchen.Api;
 /// each person, so that nobody can hold up the others, and one for everyone. What doesn't fit waits in turn.
 /// </summary>
 /// <remarks>
-/// It is for a container with 512 MB, where .NET keeps its memory below 384 MB. Files can have 180 MB of that, and two pages
+/// It is for a container with 512 MB, where .NET keeps its memory below 384 MB. Files can have 150 MB of that, and two pages
 /// about 100 MB each at their worst.
 /// </remarks>
 public sealed class InHand(IConfiguration settings) : IDisposable
@@ -70,7 +70,7 @@ public sealed class InHand(IConfiguration settings) : IDisposable
 
     private int Megabytes(long bytes) => (int)Math.Min(bytes / Megabyte + 1, MostFiles(settings));
 
-    private static int MostFiles(IConfiguration settings) => settings.GetValue("Limits:FilesInHand", 180);
+    private static int MostFiles(IConfiguration settings) => settings.GetValue("Limits:FilesInHand", 150);
 
     private static PartitionedRateLimiter<Guid> ForEachPerson(int most, int waiting) =>
         PartitionedRateLimiter.Create<Guid, Guid>(person => RateLimitPartition.GetConcurrencyLimiter(person, _ => Waiting(most, waiting)));

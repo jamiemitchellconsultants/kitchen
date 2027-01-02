@@ -184,7 +184,7 @@ public class NoteTests(KitchenFactory factory) : IClassFixture<KitchenFactory>, 
             Assert.Equal(2_000_000, (await (await asked).Content.ReadAsByteArrayAsync(Stop)).Length)));
     }
 
-    private static KitchenFactory With(string inHand = "180", string wait = "00:00:30", string time = "00:05:00") => new()
+    private static KitchenFactory With(string inHand = "150", string wait = "00:00:30", string time = "00:05:00") => new()
     {
         Settings = { ["Limits:FilesInHand"] = inHand, ["Limits:Wait"] = wait, ["Limits:FileTime"] = time },
     };
