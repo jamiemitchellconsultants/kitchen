@@ -38,6 +38,11 @@ header, nav, .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap
 .welcome input { padding: 10px; }
 .welcome .who { padding-top: 12px; border-top: 1px solid var(--line); }
 .welcome .quiet { font-size: 14px; margin: 12px 0 0; }
+.privacy { margin: 6vh auto; max-width: 600px; }
+.privacy h2 { font-size: 16px; margin: 20px 0 4px; }
+.scanner { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.empty .scanner { justify-content: center; margin-top: 16px; }
+.people > .scanner { padding: 16px 20px; border-bottom: 1px solid var(--line); }
 .problem { padding: 8px 12px; border-radius: 6px; background: #fdecea; color: var(--bad); }
 .unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .people { flex: 1; min-height: 0; overflow-y: auto; width: 100%; max-width: 1000px; margin: 0 auto; background: var(--panel); }

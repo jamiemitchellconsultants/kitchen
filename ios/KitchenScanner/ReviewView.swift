@@ -1,19 +1,16 @@
+import KitchenClient
 import RoomConversion
 import SwiftUI
 
 /// Lets the person check the scan against a tape measure, correct it and send it.
 struct ReviewView: View {
     @EnvironmentObject private var store: DraftStore
-    @AppStorage("server") private var server = ""
+    let sender: Sender?
     @FocusState private var focused: String?
-    @State private var sending = false
-    @State private var outcome: Outcome?
-
-    private enum Outcome { case sent, failed(String) }
 
     var body: some View {
         if let draft = store.draft {
-            form(draft)
+            if let sender { form(draft).modifier(Asking(sender: sender)) } else { form(draft) }
         }
     }
 
@@ -21,9 +18,11 @@ struct ReviewView: View {
         Form {
             Section {
                 PlanView(room: draft.room).frame(height: 240)
-                TextField("Name", text: room.name).focused($focused, equals: "name")
+                LabeledContent("Name") {
+                    TextField("Name", text: room.name).multilineTextAlignment(.trailing).focused($focused, equals: "name")
+                }
             } footer: {
-                Text("Numbers are walls. Blue is a window, orange a door and green an open gap.")
+                Text("Numbers are walls. Blue is a window, orange a door and green an open gap. Check the measurements below, then send the room to Kitchen at the end.")
             }
 
             if let error = store.saveError {
@@ -55,7 +54,7 @@ struct ReviewView: View {
             Section {
                 ForEach(draft.room.services.indices, id: \.self) { i in
                     LabeledContent(draft.room.services[i].kind.rawValue.capitalized) {
-                        Text("\(draft.room.services[i].x), \(draft.room.services[i].y)")
+                        Text(verbatim: "\(draft.room.services[i].x), \(draft.room.services[i].y)")
                     }
                 }
                 .onDelete { store.draft?.room.services.remove(atOffsets: $0) }
@@ -65,7 +64,14 @@ struct ReviewView: View {
                 Text(draft.room.services.isEmpty ? "None found." : "Swipe to delete a wrong guess.")
             }
 
-            sendSection(draft)
+            if let sender {
+                SendView(sender: sender, isTyping: focused != nil)
+            } else {
+                Section("Send to Kitchen") {
+                    Text("This copy of the app doesn't know where Kitchen is, so it can't send. You can still share the room file.")
+                }
+            }
+            shareSection
         }
         .toolbar {
             ToolbarItemGroup(placement: .keyboard) {
@@ -91,52 +97,19 @@ struct ReviewView: View {
                     focused = nil
                     store.draft?.room.openings.remove(at: i)
                 }
+                .accessibilityLabel("Delete the \(opening.kind.rawValue) on wall \(opening.wall)")
             }
         }
     }
 
-    private func sendSection(_ draft: Draft) -> some View {
+    private var shareSection: some View {
         Section {
-            TextField("http://your-mac.local:8080", text: $server)
-                .keyboardType(.URL)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .focused($focused, equals: "server")
-            Button {
-                send(draft)
-            } label: {
-                HStack {
-                    Text(draft.serverID == nil ? "Send to my Mac" : "Send changes to my Mac")
-                    if sending { Spacer(); ProgressView() }
-                }
-            }
-            .disabled(sending || focused != nil || server.isEmpty)
-            switch outcome {
-            case .sent: Label("Sent", systemImage: "checkmark.circle").foregroundStyle(.green)
-            case .failed(let message): Text(message).foregroundStyle(.red)
-            case nil: EmptyView()
-            }
             if let file = store.roomFile() { ShareLink("Share the room file", item: file) }
             if let raw = store.rawScan { ShareLink("Share the raw scan", item: raw) }
         } header: {
-            Text("Send")
+            Text("Share")
         } footer: {
-            Text("The phone and Mac must be on the same Wi-Fi. The files describe your home, so keep them out of the public repository.")
-        }
-    }
-
-    private func send(_ draft: Draft) {
-        sending = true
-        outcome = nil
-        Task {
-            defer { sending = false }
-            do {
-                let id = try await KitchenAPI(address: server).send(draft.room, id: draft.serverID)
-                store.draft?.serverID = id
-                outcome = .sent
-            } catch {
-                outcome = .failed(error.localizedDescription)
-            }
+            Text("The files describe your home, so take care who you share them with.")
         }
     }
 

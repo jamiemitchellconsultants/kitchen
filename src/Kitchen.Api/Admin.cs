@@ -15,6 +15,7 @@ public static class Admin
         people.MapPost("/{id:guid}/deactivate", Deactivate).Produces<KnownPerson>();
         people.MapPost("/{id:guid}/reactivate", Reactivate).Produces<KnownPerson>();
         people.MapPost("/{id:guid}/new-password", GivePassword).Produces<NewPassword>();
+        people.MapDelete("/{id:guid}", Delete).Produces(204);
 
         var groups = admin.MapGroup("/groups").WithTags("Admin");
         groups.MapGet("/", (Cursor? after, AccountStore accounts) => accounts.Groups(after));
@@ -77,6 +78,37 @@ public static class Admin
         return await accounts.EndSessions(id) ? Results.Ok(new NewPassword(password)) : Deactivated();
 
         static IResult Deactivated() => Results.Problem("This person is deactivated. Reactivate them first.", statusCode: 409);
+    }
+
+    /// <summary>
+    /// Deletes the login, and then the name and address here. What they made stays with their groups. If only Keycloak did
+    /// its part, pressing the button again does the rest.
+    /// </summary>
+    private static async Task<IResult> Delete(Guid id, HttpContext http, AccountStore accounts, IKeycloak keycloak)
+    {
+        return await accounts.Delete(id, http.Visitor().Person, DeleteLogin) switch
+        {
+            Deletion.Done => Results.NoContent(),
+            Deletion.StillActive => Results.Problem("Deactivate them first.", statusCode: 409),
+            Deletion.OwnsAGroup => Results.Problem("They own a group. Hand it to someone else first.", statusCode: 409),
+            Deletion.LoginRemains => Results.Problem(
+                "Keycloak didn't confirm that the login is deleted, so nothing was changed here. Try again in a minute.", statusCode: 502),
+            _ => await http.RefusalNow(),
+        };
+
+        async Task<bool> DeleteLogin()
+        {
+            try
+            {
+                await keycloak.Delete(id);
+                return true;
+            }
+            catch (Exception e)
+            {
+                Log(http).LogWarning("Keycloak didn't confirm that an account is deleted: {Why}", e.Message);
+                return false;
+            }
+        }
     }
 
     private static ILogger Log(HttpContext http) =>

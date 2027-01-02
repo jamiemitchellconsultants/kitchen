@@ -142,6 +142,19 @@
           "config": { "included.custom.audience": "http://localhost:8080/mcp", "access.token.claim": "true", "id.token.claim": "false" }
         }
       ]
+    },
+    {
+      "name": "kitchen:rooms",
+      "protocol": "openid-connect",
+      "attributes": { "include.in.token.scope": "true", "display.on.consent.screen": "true", "consent.screen.text": "Look at, add and correct your rooms" },
+      "protocolMappers": [
+        {
+          "name": "kitchen audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": { "included.custom.audience": "http://localhost:8080/mcp", "access.token.claim": "true", "id.token.claim": "false" }
+        }
+      ]
     }
   ],
   "defaultDefaultClientScopes": ["basic", "profile", "email"],
@@ -209,6 +222,21 @@
       "attributes": { "pkce.code.challenge.method": "S256" },
       "defaultClientScopes": ["basic"],
       "optionalClientScopes": ["kitchen:all", "offline_access"]
+    },
+    {
+      "clientId": "kitchen-scanner",
+      "name": "Kitchen Scanner",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "fullScopeAllowed": false,
+      "consentRequired": true,
+      "redirectUris": ["com.jamiemitchellconsultants.kitchenscanner:/signed-in"],
+      "attributes": { "pkce.code.challenge.method": "S256" },
+      "defaultClientScopes": ["basic"],
+      "optionalClientScopes": ["kitchen:rooms", "offline_access"]
     },
     {
       "clientId": "kitchen-sample",

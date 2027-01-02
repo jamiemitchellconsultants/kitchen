@@ -5,7 +5,7 @@ Scan a kitchen, then generate and compare design options for it. Several househo
 | Step | What it adds | Status |
 | --- | --- | --- |
 | 1. Foundations | Room format, API and database in Docker | Built |
-| 2. Scanner | iPhone app that scans the room and shares it as a file to import | Built, and used on a real room. It can't sign in yet, so it can't send the scan itself |
+| 2. Scanner | iPhone app that scans the room and sends it to your group | Built, and used on a real room |
 | 3. Planner | Browser app to lay out units and see each option in 3D | Built |
 | 4. Product finder | Real products, with sizes and prices, in place of generic units | Built |
 | 5. Sign-in | Accounts, private groups and invitations | Built |
@@ -62,10 +62,23 @@ notes. Each of them can **view**, can **edit**, or is the **owner**, who also de
 
 - **People** invites someone to your group, to view or to edit. You get a link to send them. It works once, for 7 days.
 - **Admin** is for whoever runs the site. It invites a household, who then name a group of their own. It also
-  deactivates people and gives them new passwords.
+  deactivates people and gives them new passwords. Someone deactivated who owns no group can be deleted: their login, name
+  and address go, and what they made stays with the group.
 
 Whoever opens a link creates an account, or signs in with the one they have. An account without an invitation opens
 nothing, and is deleted after a day.
+
+### What the site says about itself
+
+Anyone can open `/privacy`, which says what is kept, who can see it and how to have it deleted. These settings of the API fill
+it in. All of them are optional, and anyone can read them at `/api/site`.
+
+| Setting | What it is |
+| --- | --- |
+| `Site__Operator` | Who runs the site |
+| `Site__Contact` | Where to write to them, such as an email address |
+| `Site__Backups` | How long backups are kept, such as `6 months` |
+| `Site__ScannerLink` | Where to get the iPhone app, starting with `https://`. Without it, the planner doesn't offer the app |
 
 ## Plan a kitchen
 
@@ -79,11 +92,13 @@ Open <http://localhost:8080>. Choose a room, then an option.
 - **Copy option** gives you a variation to change. **Compare with** shows two options side by side, with
   the same camera and their storage and worktop figures.
 - **Lock** protects an option, such as your kitchen as it is now. You can still look at it, compare it and copy it.
-- The list on the right says when something overlaps, doesn't fit, or blocks a door or window.
+- The list on the right says when something overlaps, doesn't fit, blocks a door or window, or stands just clear of its wall.
 - **Export** saves a room and all its options as a `.kitchen.json` file, and **Import** loads one. Git
   ignores these files, because they hold real measurements.
 
 Changes save themselves.
+
+To link to one room, use `/#room/{group}/{room}` with their ids. It opens for anyone who can see the room, once they sign in.
 
 ### Use real products
 
@@ -126,7 +141,9 @@ These paths are all under `/api/groups/{group}`. While you are signed in,
 | Request | Does |
 | --- | --- |
 | `GET`, `POST /rooms` | List or add rooms |
+| `POST /rooms?id={id}` | Add a room under an id of your own. Sending it again gives back the one that is there. With anything else in it, or if the id is in use elsewhere, you get a 409 |
 | `GET`, `PUT`, `DELETE /rooms/{id}` | Read, correct or delete a room and its options |
+| `PUT /rooms/{id}/scan` | Update a room from a corrected scan. Its services and options stay, and so does the hinge of a door that is still on the same wall and overlaps where it was. Send the `updatedAt` that you last saw as `seen`. If the room has changed since, nothing is saved and you get a 409 with the `code` `changed` and the time as `changedAt`, unless the scan would leave the room as it is |
 | `GET`, `POST /rooms/{id}/options` | List or add options for a room |
 | `GET`, `PUT`, `DELETE /options/{id}` | Read, change or delete an option |
 | `POST /options/{id}/copy` | Copy an option under a new name |
@@ -139,12 +156,13 @@ These paths are all under `/api/groups/{group}`. While you are signed in,
 ## Scripts and agents
 
 A script or an AI agent sends a token from Keycloak, as `Authorization: Bearer …`. It acts for the person who signed in,
-in their groups, and never does more than they can. Three clients can ask for one:
+in their groups, and never does more than they can. Four clients can ask for one:
 
 | Client | For | Scopes |
 | --- | --- | --- |
 | `kitchen-agent` | An AI agent | `kitchen:view` to look at designs, products and notes, or `kitchen:edit` to change designs and add products, notes and photos too. It can't delete anything, lock a design or replace a note. |
 | `kitchen-scripts` | Your own scripts | `kitchen:all`, for everything in the table above |
+| `kitchen-scanner` | The iPhone app | `kitchen:rooms`, to look at rooms, add them and correct them, and nothing else |
 | `kitchen-sample` | `scripts/load-sample.sh`, and trying things on your own machine | `kitchen:all`, with a password and no browser |
 
 The quickest way to try the API is as one of the example people:
@@ -156,31 +174,47 @@ token=$(curl -fsS http://localhost:8081/realms/kitchen/protocol/openid-connect/t
 group=$(curl -fsS --header "Authorization: Bearer $token" http://localhost:8080/api/me | jq -r '.groups[0].id')
 ```
 
-The other two clients sign in through the browser. They use the authorization code flow with PKCE (`S256`), and come back to
-`http://localhost:<any port>/callback`. The addresses to use are in
+The others sign in through the browser. They use the authorization code flow with PKCE (`S256`). `kitchen-agent` and
+`kitchen-scripts` come back to `http://localhost:<any port>/callback`, and `kitchen-scanner` to the app. The addresses to use are in
 <http://localhost:8081/realms/kitchen/.well-known/openid-configuration>. A token lasts 5 minutes. Ask for the scope
 `offline_access` too, and the refresh token renews it for as long as it is used at least every 30 days.
 
 ## Scan your kitchen
 
-You need a Mac with Xcode 16 or later, and an iPhone Pro with LiDAR running iOS 17 or later. The app can't sign in yet, so
-it can't send a scan to Kitchen. It shares a file instead, which you import.
+You need a Mac with Xcode 16 or later, and an iPhone Pro with LiDAR running iOS 17 or later. To send a room you also need
+a Kitchen that the phone can reach over https. Without one, the app can still share a room as a file.
 
-**1. Install the app.** Find your team ID under Membership at <https://developer.apple.com/account>, then run
-this. Git ignores the file that it makes.
+**1. Install the app.** Find your team ID under Membership at <https://developer.apple.com/account>. Put it here with the
+addresses of your Kitchen and of its Keycloak realm, leaving out `https://`, because `//` starts a comment in this file. Git
+ignores the file.
 
 ```bash
-echo "DEVELOPMENT_TEAM = YOUR_TEAM_ID" > ios/Local.xcconfig
+cat > ios/Local.xcconfig <<'END'
+DEVELOPMENT_TEAM = YOUR_TEAM_ID
+KITCHEN_SITE = kitchen.example.test
+KITCHEN_REALM = auth.example.test/realms/kitchen
+END
 open ios/KitchenScanner.xcodeproj
 ```
 
 Connect the iPhone, choose it at the top of the Xcode window, and press Run. The phone may ask you to
 turn on Developer Mode first.
 
-**2. Scan, check and share.** Walk slowly round the room, then tap Done. Compare the measurements with a
-tape measure and correct any that are off. Use **Share the room file** to send it to your Mac, such as with AirDrop,
-then choose **Import** in the planner. If the scan comes out wrong, use **Share the raw scan** to keep the original,
-so that the conversion can be fixed without scanning again.
+To try it without a phone, use `localhost:8080` and `localhost:8081/realms/kitchen`, and run it in the simulator on the Mac
+that runs Kitchen. The simulator can't scan, so choose **Try an example room**.
+
+**2. Scan and check.** Walk slowly round the room, then tap Done. Compare the measurements with a tape measure and correct
+any that are off.
+
+**3. Send.** Press **Send** and sign in. The app can read, add and correct rooms, and nothing else. You stay signed in for as long
+as you use it at least every 30 days. **Open in Kitchen** then opens the room in the planner, where you sign in separately.
+
+If you correct the scan and send it again, the app asks whether to update the room or to save a new one. Updating changes the
+walls, doors, windows and height. Services, door hinges and designs stay as they are in Kitchen. If someone changed the room
+in Kitchen since you sent it, the app says so first. A fresh scan is always a new room.
+
+**Share the room file** gives you a file for **Import** in the planner instead. If the scan comes out wrong, use **Share the
+raw scan** to keep the original, so that the conversion can be fixed without scanning again.
 
 The app joins the scanned walls into one closed outline. It turns curved walls into straight ones, and
 it can go wrong if the scan strays into another room, so stay inside the kitchen.
@@ -207,7 +241,21 @@ npm run dev
 ```
 
 GitHub Actions doesn't build the iPhone app. On a Mac, `./scripts/check-ios.sh` tests the scan
-conversion and compiles the app.
+conversion and the upload script, compiles the app, and checks that it has what Apple needs.
+
+## Put the scanner on TestFlight
+
+TestFlight gives the app to people without a cable. Each build works for 90 days. You need a place in the Apple Developer
+Program, the app's ID and the app itself in App Store Connect, and a group of testers there. In Xcode's settings, sign in
+under Accounts. `ios/Local.xcconfig` needs the three settings above, with addresses that answer over https. Then, on a clean
+and up-to-date `main`:
+
+```bash
+./scripts/testflight.sh
+```
+
+It runs `check-ios.sh`, builds, signs and uploads, and then says what is left to press. `--dry-run` signs the app too, but
+uploads nothing and changes nothing at Apple. It works on any branch, once Xcode has the certificate and the profile.
 
 ## This repository is public
 

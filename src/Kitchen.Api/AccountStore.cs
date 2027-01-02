@@ -161,15 +161,17 @@ public sealed class AccountStore(NpgsqlDataSource db, InvitationStore invitation
 
     /// <summary>Everyone who has accepted an invitation, and the admins who have signed in. In the order they were added.</summary>
     public Task<Page<KnownPerson>> People(Cursor? after) => ReadPage(db.CreateCommand($"""
-        {SelectPeople} where $1::timestamptz is null or (p.created_at, p.id) > ($1, $2::uuid)
+        {SelectPeople} and ($1::timestamptz is null or (p.created_at, p.id) > ($1, $2::uuid))
         order by p.created_at, p.id limit {PageSize + 1}
         """), ReadPerson, after?.At, after?.Id);
 
     public async Task<KnownPerson?> Person(Guid id) =>
-        (await Read(db.CreateCommand($"{SelectPeople} where p.id = $1"), ReadPerson, id)).SingleOrDefault();
+        (await Read(db.CreateCommand($"{SelectPeople} and p.id = $1"), ReadPerson, id)).SingleOrDefault();
 
+    /// <summary>Everyone who was ever here, those who were deleted too.</summary>
     public async Task<HashSet<Guid>> Known() => [.. await Read(db.CreateCommand("select id from people"), row => row.GetGuid(0))];
 
+    /// <inheritdoc cref="Known"/>
     public async Task<bool> IsKnown(Guid person) =>
         (await Read(db.CreateCommand("select from people where id = $1"), _ => true, person)).Count > 0;
 
@@ -182,8 +184,9 @@ public sealed class AccountStore(NpgsqlDataSource db, InvitationStore invitation
         await using var connection = await db.OpenConnectionAsync();
         await using var transaction = await connection.BeginTransactionAsync();
         // Both are locked, in the order of their ids, so that two admins who deactivate each other take turns.
-        var both = await Read(new("select id, deactivated_at is null from people where id in ($1, $2) order by id for no key update", connection),
-            row => (Id: row.GetGuid(0), Active: row.GetBoolean(1)), person, by);
+        var both = await Read(new("""
+            select id, deactivated_at is null from people where id in ($1, $2) and deleted_at is null order by id for no key update
+            """, connection), row => (Id: row.GetGuid(0), Active: row.GetBoolean(1)), person, by);
         if (!both.Contains((by, true)) || both.All(row => row.Id != person)) return false;
         await Execute(new("""
             update people set deactivated_at = coalesce(deactivated_at, $2), sessions_from = $2, keycloak_pending = true where id = $1
@@ -196,7 +199,8 @@ public sealed class AccountStore(NpgsqlDataSource db, InvitationStore invitation
     /// <summary>Has Keycloak shut the account of someone deactivated, unless they have been reactivated since.</summary>
     public Task ShutAccount(Guid person, Func<Task> shut) => TakeTurn(person, async connection =>
     {
-        if ((await Read(new("select from people where id = $1 and deactivated_at is not null", connection), _ => true, person)).Count == 0) return;
+        if ((await Read(new("select from people where id = $1 and deactivated_at is not null and deleted_at is null", connection),
+            _ => true, person)).Count == 0) return;
         await shut();
         await Execute(new("update people set keycloak_pending = false where id = $1", connection), person);
     });
@@ -208,7 +212,7 @@ public sealed class AccountStore(NpgsqlDataSource db, InvitationStore invitation
     public async Task Reactivate(Guid person, Func<Task> open)
     {
         // Every deactivation moves sessions_from. This one is read before waiting, because that is when the button was pressed.
-        const string same = "id = $1 and deactivated_at is not null and sessions_from is not distinct from $2::timestamptz";
+        const string same = "id = $1 and deactivated_at is not null and deleted_at is null and sessions_from is not distinct from $2::timestamptz";
         var found = await Read(db.CreateCommand("select sessions_from from people where id = $1 and deactivated_at is not null"),
             row => row.IsDBNull(0) ? (DateTime?)null : row.GetDateTime(0), person);
         if (found.Count == 0) return;
@@ -221,6 +225,56 @@ public sealed class AccountStore(NpgsqlDataSource db, InvitationStore invitation
                 person, found[0], Now);
         });
     }
+
+    /// <summary>
+    /// Deletes someone deactivated who owns no group: their login, if <paramref name="deleteLogin"/> says that it is gone,
+    /// then their name, their address and their place in every group. The row stays, still deactivated, so that what they
+    /// signed in with before is still refused, and the clean-up still knows them.
+    /// </summary>
+    public async Task<Deletion> Delete(Guid person, Guid by, Func<Task<bool>> deleteLogin)
+    {
+        var result = Deletion.NotFound;
+        await TakeTurn(person, async connection =>
+        {
+            // Once they are deactivated, they stay so until the turn ends, because reactivating takes this turn too.
+            var found = await Read(new("""
+                select deactivated_at is not null from people
+                where id = $1 and deleted_at is null and exists (select from people where id = $2 and deactivated_at is null)
+                """, connection), row => row.GetBoolean(0), person, by);
+            if (found.Count == 0) return;
+            result = !found[0] ? Deletion.StillActive : await OwnsAGroup(person) ? Deletion.OwnsAGroup
+                : await deleteLogin() ? Deletion.Done : Deletion.LoginRemains;
+            if (result != Deletion.Done) return;
+
+            // The groups go first, as in every change to them and when one is deleted. So none of those can wait for this
+            // while this waits for it.
+            await LockGroupsOf(connection, person);
+            await invitations.CancelAll(connection, person, null);
+            await InvitationStore.ForgetPerson(connection, person);
+            await Execute(new("delete from members where person_id = $1", connection), person);
+            await Execute(new("""
+                update people set name = '', email = '', keycloak_pending = false, last_seen_at = $2, deleted_at = $2 where id = $1
+                """, connection), person, Now);
+        });
+        return result;
+    }
+
+    /// <summary>
+    /// Whether someone deactivated owns a group once every hand-over under way is saved. One may have looked while they were
+    /// still active. It holds its group until it is saved, so this waits for that, and any that starts later is refused.
+    /// The groups are let go again before Keycloak is asked, so that nobody waits for that.
+    /// </summary>
+    private async Task<bool> OwnsAGroup(Guid person)
+    {
+        await using var connection = await db.OpenConnectionAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+        await LockGroupsOf(connection, person);
+        return (await Read(new("select from members where person_id = $1 and role = 'owner'", connection), _ => true, person)).Count > 0;
+    }
+
+    private static Task LockGroupsOf(NpgsqlConnection connection, Guid person) => Execute(new("""
+        select from groups where id in (select group_id from members where person_id = $1) order by id for no key update
+        """, connection), person);
 
     /// <summary>
     /// Calls to Keycloak about one person take turns, and each looks again at what is saved by then. It isn't the person's
@@ -299,7 +353,7 @@ public sealed class AccountStore(NpgsqlDataSource db, InvitationStore invitation
     private const string SelectPeople = """
         select p.id, p.name, p.email, (select count(*) from members where person_id = p.id)::int, p.last_seen_at,
             p.deactivated_at is not null, p.keycloak_pending, p.created_at, p.id
-        from people p
+        from people p where p.deleted_at is null
         """;
 
     private static KnownPerson ReadPerson(NpgsqlDataReader row) => new(

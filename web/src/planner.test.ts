@@ -17,7 +17,7 @@ import { splashbackPanels } from './splashback'
 const room = sampleRoom as Room
 const options = sampleOptions as DesignOption[]
 const lShape: Room = {
-  ...room, openings: [],
+  ...room, openings: [], services: [],
   corners: [{ x: 0, y: 0 }, { x: 4000, y: 0 }, { x: 4000, y: 2000 }, { x: 2000, y: 2000 }, { x: 2000, y: 4000 }, { x: 0, y: 4000 }],
 }
 
@@ -84,6 +84,109 @@ describe('checks', () => {
       expect(messages(room, hob)).toEqual([`${name} isn't over a base unit or worktop.`])
       expect(snap(room, hob, 2000, 400, [])).toMatchObject({ rotation: 0, y: 305 })
     }
+  })
+
+  /** The sample room with wall 0 further out, as after a corrected scan. What stands in it stays where it was. */
+  const movedOut = (by: number): Room => ({ ...room, corners: room.corners.map(c => (c.y === 0 ? { ...c, y: -by } : c)) })
+
+  it('lists a unit that stands off its wall', () => {
+    expect(messages(movedOut(50), unit({ label: 'Base unit' }))).toEqual(['Base unit stands 50 mm off wall 0.'])
+    for (const [by, listed] of [[15, false], [16, true], [99, true], [100, false]] as const)
+      expect(messages(movedOut(by), unit())).toEqual(listed ? [`Unit stands ${by} mm off wall 0.`] : [])
+    for (const over of [
+      { kind: 'wall', elevation: 1390, height: 720, depth: 350, y: 175 }, { kind: 'tall', height: 2100 },
+      ...(['oven', 'cooker', 'fridgeFreezer', 'dishwasher', 'washer', 'boiler', 'hood'] as const).map(model => ({ kind: 'appliance' as const, model })),
+    ] as Partial<Placement>[]) expect(messages(movedOut(50), unit(over))).toEqual(['Unit stands 50 mm off wall 0.'])
+    // On every wall, and on one that isn't square.
+    expect(messages(room, unit({ x: 3850, y: 1500, rotation: 90 }))).toEqual(['Unit stands 50 mm off wall 1.'])
+    expect(messages(room, unit({ x: 3500, y: 2650, rotation: 180 }))).toEqual(['Unit stands 50 mm off wall 2.'])
+    expect(messages(room, unit({ x: 350, y: 1500, rotation: 270 }))).toEqual(['Unit stands 50 mm off wall 3.'])
+    expect(messages(movedOut(50), unit({ rotation: 359.5 }))).toEqual(['Unit stands 47 mm off wall 0.'])
+  })
+
+  it('leaves units that are meant to stand free', () => {
+    // A little off is how real units are fitted, and far off is on purpose.
+    for (const off of [0, 15, 120, 180]) expect(messages(room, unit({ y: 300 + off }))).toEqual([])
+    // An island, and one that has its side or its front to the wall beside it.
+    expect(messages(room, unit({ x: 2000, y: 1400 }))).toEqual([])
+    for (const rotation of [90, 180, 270]) expect(messages(room, unit({ x: 1000, y: 350, rotation }))).toEqual([])
+    expect(messages(room, unit({ y: 353, rotation: 2 }))).toEqual([])
+    for (const over of [{ model: 'table' }, { model: 'chair' }, { model: 'duct', elevation: 2200, height: 150 }] as Partial<Placement>[])
+      expect(messages(movedOut(50), unit({ kind: 'appliance', ...over }))).toEqual([])
+    expect(messages(movedOut(50), unit({ model: 'panel', depth: 18, y: 9 }))).toEqual([])
+    const worktop = unit({ kind: 'worktop', model: 'worktop', label: 'Worktop', height: 40, elevation: 870 })
+    const hob = unit({ kind: 'appliance', model: 'hob', label: 'Hob', depth: 510, height: 50, elevation: 910 })
+    expect(messages(movedOut(50), worktop, hob)).toEqual([])
+  })
+
+  it('goes by the wall that is right behind a unit', () => {
+    // Pipes are boxed in along half of wall 0, so a unit that reaches past the box can't go further back.
+    const boxed: Room = { ...room, openings: [], services: [], corners: [{ x: 0, y: 0 }, { x: 2000, y: 0 }, { x: 2000, y: 80 }, { x: 4200, y: 80 }, { x: 4200, y: 3000 }, { x: 0, y: 3000 }] }
+    expect(messages(boxed, unit({ x: 2000, y: 380 }))).toEqual([])
+    expect(messages(boxed, unit({ x: 1700, y: 380 }))).toEqual(['Unit stands 80 mm off wall 0.'])
+    expect(messages(boxed, unit({ x: 2300, y: 430 }))).toEqual(['Unit stands 50 mm off wall 2.'])
+    // In an L, the wall round the corner faces the same way, and isn't behind it.
+    expect(messages(lShape, unit({ x: 3000, y: 1650, rotation: 180 }))).toEqual(['Unit stands 50 mm off wall 2.'])
+    expect(messages(lShape, unit({ x: 1000, y: 1650, rotation: 180 }))).toEqual([])
+  })
+
+  it('leaves a unit that is set forward under a worktop that goes back to the wall', () => {
+    const run = [unit({ x: 700, y: 350 }), unit({ x: 1300, y: 350, kind: 'appliance', model: 'dishwasher' })]
+    const worktop = (over: Partial<Placement> = {}) =>
+      unit({ kind: 'worktop', model: 'worktop', label: 'Worktop', width: 1200, depth: 650, height: 40, elevation: 870, x: 1000, y: 325, ...over })
+    const off = ['Unit stands 50 mm off wall 0.', 'Unit stands 50 mm off wall 0.']
+    expect(messages(room, ...run, worktop())).toEqual([])
+    expect(messages(room, ...run, worktop({ width: 600, x: 700 }), worktop({ width: 600, x: 1300 }))).toEqual([])
+    // The unit's feet may be a little lower.
+    expect(messages(room, ...run, worktop({ elevation: 890 }))).toEqual([])
+    // Not if it stands off the wall too, covers only one of them and the other is apart, or is under a cabinet on the wall.
+    expect(messages(room, ...run, worktop({ depth: 600, y: 350 }))).toEqual(off)
+    expect(messages(room, run[0], { ...run[1], x: 1400 }, worktop({ width: 600, x: 700 }))).toEqual(off.slice(1))
+    expect(messages(movedOut(20), ...run, worktop())).toEqual(off.map(m => m.replace('50', '70')))
+    expect(messages(room, unit({ kind: 'wall', elevation: 1390, height: 720, depth: 350, y: 225 }), worktop())).toEqual(off.slice(1))
+  })
+
+  it('leaves a unit in line with a neighbour that is set forward under a worktop', () => {
+    const base = unit({ x: 1000, y: 350 })
+    const worktop = unit({ kind: 'worktop', model: 'worktop', label: 'Worktop', depth: 650, height: 40, elevation: 870, x: 1000, y: 325 })
+    const beside = (over: Partial<Placement> = {}) => unit({ kind: 'tall', label: 'Larder', height: 2100, x: 1600, y: 350, ...over })
+    const r = { ...room, openings: [] }
+    expect(messages(r, base, worktop, beside())).toEqual([])
+    expect(messages(r, base, worktop, beside({ kind: 'appliance', model: 'cooker', x: 400, height: 910 }))).toEqual([])
+    expect(messages(r, base, worktop, beside({ x: 1612, y: 345 }))).toEqual([])
+    // Not one that is further off or nearer, stands apart, is over it, or is next to one that isn't excused.
+    expect(messages(r, base, worktop, beside({ y: 370 }))).toEqual(['Larder stands 70 mm off wall 0.'])
+    expect(messages(r, base, worktop, beside({ y: 320 }))).toEqual(['Larder stands 20 mm off wall 0.'])
+    expect(messages(r, base, worktop, beside({ x: 1650 }))).toEqual(['Larder stands 50 mm off wall 0.'])
+    expect(messages(r, base, worktop, beside({ kind: 'wall', elevation: 1390, height: 720 }))).toEqual(['Larder stands 50 mm off wall 0.'])
+    // Round the corner is another run.
+    const corner = [{ ...base, x: 3850 }, { ...worktop, x: 3850 }]
+    expect(messages(r, ...corner, beside({ x: 3850, y: 950, rotation: 90 }))).toEqual(['Larder stands 50 mm off wall 1.'])
+    expect(messages(r, base, beside())).toEqual(['Unit stands 50 mm off wall 0.', 'Larder stands 50 mm off wall 0.'])
+    expect(messages(r, base, worktop, beside(), beside({ label: 'Next', x: 2200 }))).toEqual(['Next stands 50 mm off wall 0.'])
+  })
+
+  it('tells services of one kind outside the room apart', () => {
+    const at = (...points: [string, number, number][]) =>
+      findProblems({ ...room, services: points.map(([kind, x, y]) => ({ kind, x, y, height: 300 })) }, [])
+    expect(at(['electric', 2000, -50], ['water', 2000, -50], ['electric', 4250, 1500]).map(p => p.message)).toEqual([
+      'The electric point by wall 0 is outside the room.', 'The water point is outside the room.', 'The electric point by wall 1 is outside the room.',
+    ])
+    expect(at(['electric', 1000, -50], ['electric', 2000, -60], ['electric', 4250, 1500], ['electric', 3000, 1000])).toEqual([
+      { message: '2 electric points by wall 0 are outside the room.', placements: [] },
+      { message: 'The electric point by wall 1 is outside the room.', placements: [] },
+    ])
+    expect(at(['gas', 1000, -50], ['gas', 2000, -60]).map(p => p.message)).toEqual(['2 gas points by wall 0 are outside the room.'])
+  })
+
+  it('lists a service outside the room', () => {
+    const at = (kind: string, x: number, y: number): Room => ({ ...room, services: [{ kind, x, y, height: 300 }] })
+    expect(findProblems(at('water', 2100, -16), [])).toEqual([{ message: 'The water point is outside the room.', placements: [] }])
+    expect(messages(at('gas', 4250, 3050))).toEqual(['The gas point is outside the room.'])
+    for (const [x, y] of [[2100, -15], [2100, 0], [4215, 1500], [2100, 1500], [0, 0]]) expect(messages(at('water', x, y))).toEqual([])
+    expect(figuresFor(at('water', 2100, -50), options[0].placements).problems).toBe(1)
+    // It is every design's, and no unit's.
+    expect(findProblems(at('water', 2100, -50), options[0].placements).flatMap(p => p.placements)).toEqual([])
   })
 
   it('works out comparison figures', () => {

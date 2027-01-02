@@ -197,7 +197,7 @@ public static class SignIn
                 "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'";
             headers.XContentTypeOptions = "nosniff";
             headers["Referrer-Policy"] = "same-origin";
-            if (isApi && headers.CacheControl != Notes.Kept) headers.CacheControl = "no-store";
+            if (isApi && headers.CacheControl != Notes.Kept && headers.CacheControl != Api.Site.Kept) headers.CacheControl = "no-store";
             return Task.CompletedTask;
         });
         return next(http);

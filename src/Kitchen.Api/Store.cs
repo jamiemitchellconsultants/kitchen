@@ -29,15 +29,71 @@ public sealed class Store(NpgsqlDataSource db, JsonSerializerOptions json)
 
     /// <summary>Saves nothing when there is no such group.</summary>
     public Task<Added<StoredRoom>> AddRoom(Guid group, Room room) =>
-        Add(MaxRooms, "select id from groups where id = $1 for no key update", "select count(*) from rooms where group_id = $1", [Id(group)],
+        Add(MaxRooms, LockGroup, CountRooms, [Id(group)],
             "insert into rooms (group_id, id, document) values ($1, $2, $3) returning id, updated_at, document",
             ReadRoom, Id(group), Id(Guid.CreateVersion7()), Document(room));
 
-    public Task<StoredRoom?> ReplaceRoom(Guid group, Guid id, Room room) =>
-        One("""
-            update rooms set document = $3, updated_at = now() where group_id = $1 and id = $2
+    /// <summary>
+    /// Adds a room under an id that was chosen for it, and only once: sent again with the same content, it is there
+    /// already. The id is taken when anything else has it, and whose that is isn't told. Saves nothing when there is no
+    /// such group.
+    /// </summary>
+    public async Task<Added<StoredRoom>> AddRoom(Guid group, Guid id, Room room)
+    {
+        await using var connection = await db.OpenConnectionAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+        // The same turns as in Add, so the two can't get past the limit together.
+        if (!await TakeTurn(connection, LockGroup, Id(group))) return new(Addition.NoPlace);
+        // Before the count, so that a full group can send a room again. It waits for anyone who is just using the id.
+        if (await First(connection, """
+            insert into rooms (group_id, id, document) values ($1, $2, $3) on conflict (id) do nothing
             returning id, updated_at, document
-            """, ReadRoom, Id(group), Id(id), Document(room));
+            """, ReadRoom, Id(group), Id(id), Document(room)) is not { } saved)
+        {
+            var same = await First(connection, SameRoom, ReadRoom, Id(group), Id(id), Document(room));
+            return same is null ? new(Addition.Taken) : new(Addition.AlreadyThere, same);
+        }
+        if (await Count(connection, CountRooms, Id(group)) > MaxRooms) return new(Addition.TooMany);
+        await transaction.CommitAsync();
+        return new(Addition.Done, saved);
+    }
+
+    private const string LockGroup = "select id from groups where id = $1 for no key update";
+    private const string CountRooms = "select count(*) from rooms where group_id = $1";
+
+    public Task<StoredRoom?> ReplaceRoom(Guid group, Guid id, Room room) => One(SaveRoom, ReadRoom, Id(group), Id(id), Document(room));
+
+    /// <summary>
+    /// Updates a room from a corrected scan, if it is still as the phone last saw it. If that would change nothing, as when
+    /// the answer was lost and the phone sends it again, the room is given back as it is, whatever the phone saw. Returns
+    /// null when there is no such room. Nothing can change it in between, because its row is locked while this looks.
+    /// </summary>
+    public async Task<Rescanned?> UpdateRoom(Guid group, Guid id, ScannedRoom scan)
+    {
+        await using var connection = await db.OpenConnectionAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+        if (await First(connection, "select id, updated_at, document from rooms where group_id = $1 and id = $2 for update",
+            ReadRoom, Id(group), Id(id)) is not { } kept) return null;
+        var merged = Scans.Merge(kept.Room, scan);
+        if (await First(connection, SameRoom, ReadRoom, Id(group), Id(id), Document(merged)) is { } same) return new(Saved: same);
+        // The scan was checked alone, and this is the scan with what is kept.
+        if (Validation.Check(merged) is { Count: > 0 } errors) return new(Errors: errors);
+        if (scan.Seen?.ToUniversalTime() != kept.UpdatedAt) return new(ChangedAt: kept.UpdatedAt);
+        var saved = await First(connection, SaveRoom, ReadRoom, Id(group), Id(id), Document(merged));
+        await transaction.CommitAsync();
+        return new(Saved: saved);
+    }
+
+    // Compared as the database keeps it, so how it was written makes no difference.
+    private const string SameRoom = "select id, updated_at, document from rooms where group_id = $1 and id = $2 and document = $3";
+
+    // A later time for each change, even if two come at once or the clock is put back. The phone goes by the time to tell
+    // whether a room has changed.
+    private const string SaveRoom = """
+        update rooms set document = $3, updated_at = greatest(now(), updated_at + interval '1 microsecond')
+        where group_id = $1 and id = $2
+        returning id, updated_at, document
+        """;
 
     public Task<bool> DeleteRoom(Guid group, Guid id) =>
         Delete("delete from rooms where group_id = $1 and id = $2", group, id);
@@ -86,7 +142,7 @@ public sealed class Store(NpgsqlDataSource db, JsonSerializerOptions json)
 
     /// <summary>Saves nothing when there is no such group.</summary>
     public Task<Added<StoredProduct>> AddProduct(Guid group, Product product) =>
-        Add(MaxProducts, "select id from groups where id = $1 for no key update", "select count(*) from products where group_id = $1", [Id(group)],
+        Add(MaxProducts, LockGroup, "select count(*) from products where group_id = $1", [Id(group)],
             "insert into products (group_id, id, document) values ($1, $2, $3) returning id, updated_at, document",
             ReadProduct, Id(group), Id(Guid.CreateVersion7()), Document(product));
 
@@ -138,8 +194,7 @@ public sealed class Store(NpgsqlDataSource db, JsonSerializerOptions json)
         await using var connection = await db.OpenConnectionAsync();
         await using var transaction = await connection.BeginTransactionAsync();
         // Notes sent together take turns, so that they can't each find room for only one. Designs can still be saved.
-        await using var turn = Command(connection, "select id from groups where id = $1 for no key update", Id(group));
-        if (await turn.ExecuteScalarAsync() is null) return new(Addition.NoPlace);
+        if (!await TakeTurn(connection, LockGroup, Id(group))) return new(Addition.NoPlace);
 
         await using (var others = Command(connection, """
             select count(*) filter (where name <> $2), coalesce(sum(length(content)) filter (where name <> $2), 0)::bigint,
@@ -186,10 +241,8 @@ public sealed class Store(NpgsqlDataSource db, JsonSerializerOptions json)
     {
         await using var connection = await db.OpenConnectionAsync();
         await using var transaction = await connection.BeginTransactionAsync();
-        await using (var turn = Command(connection, lockPlace, place))
-            if (await turn.ExecuteScalarAsync() is null) return new(Addition.NoPlace);
-        await using (var there = Command(connection, count, [.. place.Select(p => p.Clone())]))
-            if ((long)(await there.ExecuteScalarAsync())! >= most) return new(Addition.TooMany);
+        if (!await TakeTurn(connection, lockPlace, place)) return new(Addition.NoPlace);
+        if (await Count(connection, count, [.. place.Select(p => p.Clone())]) >= most) return new(Addition.TooMany);
         T saved;
         await using (var add = Command(connection, insert, values))
         await using (var reader = await add.ExecuteReaderAsync())
@@ -199,6 +252,19 @@ public sealed class Store(NpgsqlDataSource db, JsonSerializerOptions json)
         }
         await transaction.CommitAsync();
         return new(Addition.Done, saved);
+    }
+
+    /// <summary>Locks what something is added to, until the transaction ends. Returns false when it isn't there.</summary>
+    private static async Task<bool> TakeTurn(NpgsqlConnection connection, string lockPlace, params NpgsqlParameter[] place)
+    {
+        await using var turn = Command(connection, lockPlace, place);
+        return await turn.ExecuteScalarAsync() is not null;
+    }
+
+    private static async Task<long> Count(NpgsqlConnection connection, string count, params NpgsqlParameter[] place)
+    {
+        await using var there = Command(connection, count, place);
+        return (long)(await there.ExecuteScalarAsync())!;
     }
 
     private async Task<List<T>> Query<T>(string sql, Func<NpgsqlDataReader, T> read, params NpgsqlParameter[] parameters)
@@ -213,6 +279,15 @@ public sealed class Store(NpgsqlDataSource db, JsonSerializerOptions json)
 
     private async Task<T?> One<T>(string sql, Func<NpgsqlDataReader, T> read, params NpgsqlParameter[] parameters)
         where T : class => (await Query(sql, read, parameters)).SingleOrDefault();
+
+    /// <summary>Like <see cref="One"/>, as part of a transaction.</summary>
+    private static async Task<T?> First<T>(NpgsqlConnection connection, string sql, Func<NpgsqlDataReader, T> read, params NpgsqlParameter[] parameters)
+        where T : class
+    {
+        await using var command = Command(connection, sql, parameters);
+        await using var reader = await command.ExecuteReaderAsync();
+        return await reader.ReadAsync() ? read(reader) : null;
+    }
 
     private async Task<bool> Delete(string sql, Guid group, Guid id)
     {
@@ -252,8 +327,14 @@ public record NoteFile(Pieces Content, DateTime UpdatedAt);
 
 /// <summary>
 /// What came of adding something. There is no place for it when what it belongs to isn't there. Its name is taken when
-/// something has it that may not be replaced.
+/// something has it that may not be replaced. It is there already when the same was added before under the id it came with.
 /// </summary>
-public enum Addition { Done, NoPlace, TooMany, TooBig, Taken }
+public enum Addition { Done, NoPlace, TooMany, TooBig, Taken, AlreadyThere }
 
 public record Added<T>(Addition Result, T? Saved = null) where T : class;
+
+/// <summary>
+/// What came of updating a room from a scan: the room as it is now, or why nothing was saved. That is when it had changed,
+/// or what would be wrong with it.
+/// </summary>
+public record Rescanned(StoredRoom? Saved = null, DateTime? ChangedAt = null, Dictionary<string, string[]>? Errors = null);

@@ -66,14 +66,18 @@ export function overlapDepth(a: Point[], b: Point[]): number {
   return least
 }
 
+function distanceTo(wall: Wall, p: Point): number {
+  const l = toWall(wall, p)
+  return Math.hypot(l.along - Math.min(wall.length, Math.max(0, l.along)), l.in)
+}
+
+export const nearestWall = (walls: Wall[], p: Point): Wall =>
+  walls.reduce((nearest, wall) => (distanceTo(wall, p) < distanceTo(nearest, p) ? wall : nearest))
+
 /** How far a shape sticks out of the room, in millimetres. */
 export function outsideBy(room: Room, shape: Point[]): number {
   const walls = wallsOf(room)
-  const distance = (p: Point) =>
-    Math.min(...walls.map(w => {
-      const l = toWall(w, p)
-      return Math.hypot(l.along - Math.min(w.length, Math.max(0, l.along)), l.in)
-    }))
+  const distance = (p: Point) => Math.min(...walls.map(w => distanceTo(w, p)))
   const stickingOut = shape.filter(p => !inside(room.corners, p)).map(distance)
   // A corner that juts into the room can poke into a unit whose own corners are all inside.
   const pokingIn = room.corners.filter(p => inside(shape, p)).map(p =>

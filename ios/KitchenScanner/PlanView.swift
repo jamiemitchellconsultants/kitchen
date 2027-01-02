@@ -4,13 +4,15 @@ import SwiftUI
 /// The room from above, with numbered walls.
 struct PlanView: View {
     let room: Room
+    /// Room for half a wall's number, which grows with the text.
+    @ScaledMetric(relativeTo: .caption) private var number = 8.0
 
     var body: some View {
         Canvas { context, size in
             let xs = room.corners.map { Double($0.x) }, ys = room.corners.map { Double($0.y) }
             guard let minX = xs.min(), let maxX = xs.max(), let minY = ys.min(), let maxY = ys.max(),
                   maxX > minX, maxY > minY else { return }
-            let margin = 28.0
+            let gap = number + 8, margin = gap + number + 4
             let scale = min((size.width - 2 * margin) / (maxX - minX), (size.height - 2 * margin) / (maxY - minY))
             let left = (size.width - (maxX - minX) * scale) / 2
             let top = (size.height - (maxY - minY) * scale) / 2
@@ -43,7 +45,7 @@ struct PlanView: View {
                 // The room is on the left of each wall, so outside is to the right.
                 let middle = along(length / 2)
                 context.draw(Text("\(wall)").font(.caption.bold()),
-                             at: CGPoint(x: middle.x + dy / length * 16, y: middle.y + dx / length * 16))
+                             at: CGPoint(x: middle.x + dy / length * gap, y: middle.y + dx / length * gap))
             }
         }
         .accessibilityLabel("Plan of the room, with \(room.corners.count) walls and \(room.openings.count) openings")

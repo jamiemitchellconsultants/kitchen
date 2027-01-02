@@ -6,6 +6,7 @@ obj/
 .DS_Store
 node_modules/
 /web/dist/
+*.tsbuildinfo
 TestResults/
 
 # Xcode
@@ -13,6 +14,8 @@ TestResults/
 DerivedData/
 xcuserdata/
 Local.xcconfig
+*.xcarchive/
+*.ipa
 
 # Secrets and local settings
 .env

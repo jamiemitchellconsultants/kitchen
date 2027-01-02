@@ -82,7 +82,7 @@ public partial class AccessTests(KitchenFactory factory) : IClassFixture<Kitchen
     [Fact]
     public async Task Every_path_says_who_may_use_it()
     {
-        string[] open = ["/health", "/sign-in", "/sign-out", "/api/invitations/look"];
+        string[] open = ["/health", "/sign-in", "/sign-out", "/api/invitations/look", "/api/site"];
         var endpoints = factory.Endpoints.ToList();
         Assert.Contains(endpoints, IsInAGroup);
         Assert.Contains(endpoints, IsForAdmins);
@@ -257,6 +257,17 @@ public partial class AccessTests(KitchenFactory factory) : IClassFixture<Kitchen
         var app = WebApplication.CreateBuilder().Build();
         if (inAGroup) app.MapGroupApi().MapGroup("").PeopleOnly().MapGet("/both", () => "hello").Needs(GroupRole.View).Agents(AgentScope.All);
         else app.MapGet("/both", () => "hello").Agents(AgentScope.All).PeopleOnly();
+        Assert.Contains("both", Assert.Throws<InvalidOperationException>(app.CheckPaths).Message);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_path_for_people_only_that_lets_the_scanner_in_stops_the_start(bool inAGroup)
+    {
+        var app = WebApplication.CreateBuilder().Build();
+        if (inAGroup) app.MapGroupApi().MapGroup("").PeopleOnly().MapGet("/both", () => "hello").Needs(GroupRole.View).Scanner();
+        else app.MapGet("/both", () => "hello").Scanner().PeopleOnly();
         Assert.Contains("both", Assert.Throws<InvalidOperationException>(app.CheckPaths).Message);
     }
 

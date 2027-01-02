@@ -53,6 +53,9 @@ public record KnownGroup(Guid Id, string Name, string? Owner, bool OwnerDeactiva
 /// <summary>What came of changing a group, or someone in it.</summary>
 public enum MemberChange { Done, NotAMember, NotTheOwner, NeedsAnOwner, CannotEdit, OwnerIsActive }
 
+/// <summary>What came of deleting someone.</summary>
+public enum Deletion { Done, NotFound, StillActive, OwnsAGroup, LoginRemains }
+
 /// <summary>A link that is waiting to be used. Without a role, it starts a group.</summary>
 public record Invitation(Guid Id, string Label, GroupRole? Role, DateTime ExpiresAt);
 

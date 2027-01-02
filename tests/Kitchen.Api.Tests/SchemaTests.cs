@@ -44,6 +44,75 @@ public class SchemaTests : IAsyncLifetime
             ('wall.png', '2026-03-07 10:00Z', 'Wall', 'Notes', true, '\x00ff10');
         """;
 
+    // The tables as they were when several households could sign in, at commit 8c5be1d.
+    private const string Part1Schema = """
+        create table if not exists people (
+            id uuid primary key,
+            name text not null,
+            email text not null,
+            created_at timestamptz not null default now(),
+            last_seen_at timestamptz not null default now(),
+            deactivated_at timestamptz,
+            -- Anyone who signed in at or before this has to sign in again.
+            sessions_from timestamptz,
+            -- Deactivated here, but Keycloak hasn't shut the account yet.
+            keycloak_pending boolean not null default false);
+        create table if not exists groups (
+            id uuid primary key,
+            name text not null,
+            created_at timestamptz not null default now());
+        create table if not exists members (
+            group_id uuid not null references groups(id) on delete cascade,
+            person_id uuid not null references people(id),
+            role text not null check (role in ('view', 'edit', 'owner')),
+            joined_at timestamptz not null default now(),
+            primary key (group_id, person_id));
+        create unique index if not exists members_owner on members(group_id) where role = 'owner';
+        create table if not exists invitations (
+            id uuid primary key,
+            token_hash bytea not null unique,
+            label text not null,
+            group_id uuid references groups(id) on delete cascade,
+            role text check (role in ('view', 'edit')),
+            created_by uuid not null references people(id),
+            created_at timestamptz not null default now(),
+            expires_at timestamptz not null,
+            accepted_at timestamptz,
+            accepted_by uuid references people(id),
+            cancelled_at timestamptz);
+        create table if not exists session_keys (
+            name text primary key,
+            xml text not null);
+
+        create table if not exists rooms (
+            id uuid primary key,
+            group_id uuid not null references groups(id) on delete cascade,
+            updated_at timestamptz not null default now(),
+            document jsonb not null);
+        create table if not exists options (
+            id uuid primary key,
+            room_id uuid not null references rooms(id) on delete cascade,
+            updated_at timestamptz not null default now(),
+            document jsonb not null);
+        create table if not exists products (
+            id uuid primary key,
+            group_id uuid not null references groups(id) on delete cascade,
+            updated_at timestamptz not null default now(),
+            document jsonb not null);
+        create table if not exists notes (
+            group_id uuid not null references groups(id) on delete cascade,
+            name text not null,
+            updated_at timestamptz not null default now(),
+            title text not null,
+            section text not null,
+            out_of_date boolean not null,
+            content bytea not null,
+            primary key (group_id, name));
+        create index if not exists rooms_group_id on rooms(group_id);
+        create index if not exists options_room_id on options(room_id);
+        create index if not exists products_group_id on products(group_id);
+        """;
+
     private static readonly CancellationToken Stop = TestContext.Current.CancellationToken;
     private EmptyDatabase empty = null!;
     private NpgsqlDataSource db = null!;
@@ -137,6 +206,44 @@ public class SchemaTests : IAsyncLifetime
             insert into products (id, group_id, document) select gen_random_uuid(), id, '{}' from groups;
             insert into notes (group_id, name, title, section, out_of_date, content) select id, 'plan.md', 'Plan', 'Notes', false, '' from groups;
             """);
+    }
+
+    [Fact]
+    public async Task A_database_from_part_1_gains_the_column()
+    {
+        await Run(Part1Schema);
+        await Run("""
+            insert into people values
+                ('00000000-0000-0000-0000-000000000001', 'Ann', 'ann@example.test', '2027-01-01 10:00Z', '2027-01-02 10:00Z', null, null, false),
+                ('00000000-0000-0000-0000-000000000002', 'Ben', 'ben@example.test', '2027-01-01 11:00Z', '2027-01-01 12:00Z',
+                    '2027-01-02 09:00Z', '2027-01-02 09:00Z', true);
+            insert into groups (id, name) values ('00000000-0000-0000-0000-00000000000a', 'Ash');
+            insert into members (group_id, person_id, role) values
+                ('00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0000-000000000001', 'owner');
+            """);
+        Task<object?> Rows(string without) =>
+            One($"select string_agg((to_jsonb(people) {without})::text, ' ' order by id) || (select string_agg(members::text, ' ') from members) from people");
+        var before = await Rows("");
+
+        // The old copy may still be running, and two new ones start at once.
+        await Task.WhenAll(Schema.Apply(db), Schema.Apply(db));
+        await Schema.Apply(db);
+
+        Assert.Equal(before, await Rows("- 'deleted_at'"));
+        Assert.Equal(2L, await One("select count(*) from people where deleted_at is null"));
+        Assert.Equal("timestamp with time zone", await One(
+            "select data_type::text from information_schema.columns where table_name = 'people' and column_name = 'deleted_at' and is_nullable = 'YES'"));
+        await Run("insert into people (id, name, email) values ('00000000-0000-0000-0000-000000000003', 'Cat', 'cat@example.test')");
+    }
+
+    [Fact]
+    public async Task Starting_again_does_not_wait_for_a_copy_that_is_using_the_people()
+    {
+        await Schema.Apply(db);
+        await using var connection = await db.OpenConnectionAsync(Stop);
+        await using var transaction = await connection.BeginTransactionAsync(Stop);
+        await using (var command = new NpgsqlCommand("select from people", connection)) await command.ExecuteNonQueryAsync(Stop);
+        await Schema.Apply(db).WaitAsync(TimeSpan.FromSeconds(10), Stop);
     }
 
     [Fact]

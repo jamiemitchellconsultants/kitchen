@@ -1,2 +1,5 @@
-// Put your team in Local.xcconfig, which git ignores: DEVELOPMENT_TEAM = ABCDE12345
+// Put your own settings in Local.xcconfig, which git ignores. Leave out https://, because // starts a comment here.
+// DEVELOPMENT_TEAM = ABCDE12345
+// KITCHEN_SITE = kitchen.example.test
+// KITCHEN_REALM = auth.example.test/realms/kitchen
 #include? "Local.xcconfig"

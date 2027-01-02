@@ -1,7 +1,7 @@
 import { Fragment, useMemo, useRef, useState } from 'react'
 import { adminApi, ServerError, type KnownGroup, type KnownPerson } from './api'
 import { Copy, Invitations, ShowMore } from './Invitations'
-import { groups as countGroups, lastHere, megabytes, outcome, people as countPeople, standing } from './people'
+import { beforeDeleting, groups as countGroups, lastHere, megabytes, outcome, people as countPeople, standing } from './people'
 import { useList, useMoveFocus, useSession, type OnError } from './session'
 
 /** Who uses this site and what they have, without what is in it. */
@@ -70,6 +70,18 @@ export function AdminView({ onError }: { onError: OnError }) {
     })
   }
 
+  const deletePerson = (person: KnownPerson) => {
+    if (!window.confirm(beforeDeleting(person.name))) return
+    void attempt(async () => {
+      await api.deletePerson(person.id)
+      people.change(all => all.filter(p => p.id !== person.id))
+      // They were counted in the groups they were in.
+      groups.reload()
+      moveFocus('people')
+      return `${person.name} is deleted.`
+    })
+  }
+
   const handOn = (group: KnownGroup, to: { id: string; name: string }) => {
     if (!window.confirm(`Hand "${group.name}" over to ${to.name}? They'll be its owner.`)) return
     void attempt(async () => {
@@ -85,7 +97,7 @@ export function AdminView({ onError }: { onError: OnError }) {
       <Invitations api={api} title="Invite a household" example="The Joneses" reloads={changes} onError={onError} />
 
       <section>
-        <h2>People</h2>
+        <h2 id="people" tabIndex={-1}>People</h2>
         <p className="done" role="status">{done}</p>
         <div className="table">
           <table>
@@ -105,7 +117,10 @@ export function AdminView({ onError }: { onError: OnError }) {
                       {/* Nobody can shut themselves out, or needs a password from themselves. */}
                       {p.id !== me.id && <div className="buttons">
                         {(!p.deactivated || p.keycloakPending) && <button className="danger" aria-label={`Deactivate ${p.name}`} onClick={() => deactivate(p)}>Deactivate</button>}
-                        {p.deactivated ? <button aria-label={`Reactivate ${p.name}`} onClick={() => void reactivate(p)}>Reactivate</button>
+                        {p.deactivated ? <>
+                          <button aria-label={`Reactivate ${p.name}`} onClick={() => void reactivate(p)}>Reactivate</button>
+                          <button className="danger" aria-label={`Delete ${p.name}`} onClick={() => deletePerson(p)}>Delete</button>
+                        </>
                           : <button id={`password-${p.id}`} aria-label={`New password for ${p.name}`} onClick={() => newPassword(p)}>New password</button>}
                       </div>}
                     </td>

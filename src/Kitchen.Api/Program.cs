@@ -76,10 +76,10 @@ app.UseExceptionHandler(new ExceptionHandlerOptions
 app.UseStatusCodePages();
 await Schema.Apply(app.Services.GetRequiredService<NpgsqlDataSource>());
 
-// The planner, when the Docker image has built it into wwwroot. An invitation opens it too.
+// The planner, when the Docker image has built it into wwwroot. An invitation opens it too, and so does the privacy page.
 app.Use((http, next) =>
 {
-    if (http.Request.Path == "/invite") http.Request.Path = "/";
+    if (http.Request.Path == "/invite" || http.Request.Path == "/privacy" || http.Request.Path == "/privacy/") http.Request.Path = "/";
     return next(http);
 });
 app.UseDefaultFiles();
@@ -99,6 +99,7 @@ app.MapGet("/health", async (Store store) =>
     return Results.Ok(new { status = "ok" });
 }).AllowAnonymous();
 
+app.MapSite();
 app.MapSignIn();
 app.MapAccepting();
 
