@@ -10,7 +10,13 @@ public enum AgentScope { View, Edit, All }
 
 public static class AgentScopes
 {
-    /// <summary>By the names they have in Keycloak.</summary>
+    /// <summary>
+    /// The iPhone scanner's, by its name in Keycloak. It gives rooms only, so it isn't a step among the others, and a token
+    /// has it alone.
+    /// </summary>
+    public const string Rooms = "kitchen:rooms";
+
+    /// <summary>The others, by the names they have in Keycloak.</summary>
     public static readonly IReadOnlyDictionary<string, AgentScope> Named = new Dictionary<string, AgentScope>
     {
         ["kitchen:view"] = AgentScope.View, ["kitchen:edit"] = AgentScope.Edit, ["kitchen:all"] = AgentScope.All,
@@ -58,12 +64,15 @@ public static class Agents
     // Runs once the token is known to be Keycloak's, made for Kitchen and in time. Nothing else it says is kept.
     private static Task Recognise(TokenValidatedContext context)
     {
-        var scope = context.Principal!.FindFirstValue("scope")?.Split(' ').Where(AgentScopes.Named.ContainsKey)
-            .MaxBy(name => AgentScopes.Named[name]);
+        var scopes = context.Principal!.FindFirstValue("scope")?.Split(' ') ?? [];
+        var forRooms = scopes.Contains(AgentScopes.Rooms);
+        var scope = forRooms ? AgentScopes.Rooms : scopes.Where(AgentScopes.Named.ContainsKey).MaxBy(name => AgentScopes.Named[name]);
         var issued = ((JsonWebToken)context.SecurityToken).IssuedAt;
         // An ID token can have the same audience, and is for telling a program who signed in.
         if (context.Principal!.FindFirstValue("typ") != "Bearer") context.Fail("The token is not an access token.");
         else if (scope is null) context.Fail("The token is not for using Kitchen.");
+        else if (forRooms && scopes.Any(name => name != AgentScopes.Rooms && name.StartsWith("kitchen:", StringComparison.Ordinal)))
+            context.Fail("The token is for rooms and for something else.");
         else if (!Guid.TryParse(context.Principal!.FindFirstValue(Claims.Sub), out var person)) context.Fail("The token doesn't say who it is for.");
         else if (issued == DateTime.MinValue) context.Fail("The token doesn't say when it was made.");
         else

@@ -8,15 +8,15 @@ public static class Plans
     public static void MapPlans(this RouteGroupBuilder api)
     {
         var rooms = api.MapGroup("/rooms").WithTags("Rooms");
-        rooms.MapGet("/", (Guid group, Store store) => store.Rooms(group)).Needs(GroupRole.View).Agents(AgentScope.View);
+        rooms.MapGet("/", (Guid group, Store store) => store.Rooms(group)).Needs(GroupRole.View).Agents(AgentScope.View).Scanner();
         rooms.MapGet("/{id:guid}", async (Guid group, Guid id, Store store) => Found(await store.Room(group, id)))
-            .Needs(GroupRole.View).Agents(AgentScope.View);
+            .Needs(GroupRole.View).Agents(AgentScope.View).Scanner();
         rooms.MapPost("/", async (Guid group, Room room, Store store) =>
         {
             if (Invalid(Validation.Check(room)) is { } problem) return problem;
             return Created(await store.AddRoom(group, room), saved => $"/api/groups/{group}/rooms/{saved.Id}",
                 Full("group", Store.MaxRooms, "rooms", "Delete a room first."));
-        }).Produces<StoredRoom>(201).Needs(GroupRole.Edit);
+        }).Produces<StoredRoom>(201).Needs(GroupRole.Edit).Scanner();
         rooms.MapPut("/{id:guid}", async (Guid group, Guid id, Room room, Store store) =>
             Invalid(Validation.Check(room)) ?? Found(await store.ReplaceRoom(group, id, room))).Needs(GroupRole.Edit);
         rooms.MapDelete("/{id:guid}", async (Guid group, Guid id, Store store) =>

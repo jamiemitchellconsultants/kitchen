@@ -260,6 +260,17 @@ public partial class AccessTests(KitchenFactory factory) : IClassFixture<Kitchen
         Assert.Contains("both", Assert.Throws<InvalidOperationException>(app.CheckPaths).Message);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_path_for_people_only_that_lets_the_scanner_in_stops_the_start(bool inAGroup)
+    {
+        var app = WebApplication.CreateBuilder().Build();
+        if (inAGroup) app.MapGroupApi().MapGroup("").PeopleOnly().MapGet("/both", () => "hello").Needs(GroupRole.View).Scanner();
+        else app.MapGet("/both", () => "hello").Scanner().PeopleOnly();
+        Assert.Contains("both", Assert.Throws<InvalidOperationException>(app.CheckPaths).Message);
+    }
+
     [Fact]
     public async Task One_household_cannot_reach_another_by_id()
     {
